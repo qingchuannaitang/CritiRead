@@ -74,6 +74,7 @@ class M6OcrLayerTest(unittest.TestCase):
     def setUp(self) -> None:
         self._real_snapshot_before = _snapshot_real_data_dir()
         self._old_home = os.environ.get("HOME")
+        self._old_userprofile = os.environ.get("USERPROFILE")
         self._old_data_dir = os.environ.get("CRITIREAD_DATA_DIR")
 
         self.tmpdir = Path(tempfile.mkdtemp(prefix="critiread_m6_test_"))
@@ -83,6 +84,7 @@ class M6OcrLayerTest(unittest.TestCase):
         self.fake_data.mkdir(parents=True, exist_ok=True)
 
         os.environ["HOME"] = str(self.fake_home)
+        os.environ["USERPROFILE"] = str(self.fake_home)
         os.environ["CRITIREAD_DATA_DIR"] = str(self.fake_data)
         reset_db_init_cache()
 
@@ -96,6 +98,10 @@ class M6OcrLayerTest(unittest.TestCase):
             os.environ.pop("HOME", None)
         else:
             os.environ["HOME"] = self._old_home
+        if self._old_userprofile is None:
+            os.environ.pop("USERPROFILE", None)
+        else:
+            os.environ["USERPROFILE"] = self._old_userprofile
         if self._old_data_dir is None:
             os.environ.pop("CRITIREAD_DATA_DIR", None)
         else:
@@ -396,8 +402,9 @@ class M6OcrLayerTest(unittest.TestCase):
             self.assertTrue(e1_pub["has_api_key"])
             self.assertEqual(e1_pub["api_key_preview"], "sk-...1234")
 
-            mode = stat.S_IMODE((self.fake_data / "ocr_settings.json").stat().st_mode)
-            self.assertEqual(mode, 0o600)
+            if os.name != "nt":
+                mode = stat.S_IMODE((self.fake_data / "ocr_settings.json").stat().st_mode)
+                self.assertEqual(mode, 0o600)
 
             # Blank api_key update must preserve original secret
             u1 = client.put(

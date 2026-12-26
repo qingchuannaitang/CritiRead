@@ -14,6 +14,7 @@ import {
   Save,
 } from "lucide-react";
 import {
+  getFileManagerLabel,
   openExportFolder,
   pickExportFolder,
   updateExportSettings,
@@ -54,6 +55,11 @@ export function StorageSettingsTab({
   const [saving, setSaving] = useState(false);
   const [pickingFor, setPickingFor] = useState<StorageMode | null>(null);
   const [openingFinder, setOpeningFinder] = useState(false);
+  const [fileManagerLabel, setFileManagerLabel] = useState("访达");
+
+  useEffect(() => {
+    setFileManagerLabel(getFileManagerLabel());
+  }, []);
   const [feedback, setFeedback] = useState<{
     kind: "ok" | "error" | "info";
     text: string;
@@ -189,7 +195,7 @@ export function StorageSettingsTab({
     } catch (err) {
       setFeedback({
         kind: "error",
-        text: err instanceof Error ? err.message : "打开访达失败",
+        text: err instanceof Error ? err.message : `打开${fileManagerLabel}失败`,
       });
     } finally {
       setOpeningFinder(false);
@@ -231,7 +237,7 @@ export function StorageSettingsTab({
             ) : (
               <ExternalLink className="h-3.5 w-3.5 text-[#5F6368]" />
             )}
-            在访达中打开
+            在{fileManagerLabel}中打开
           </button>
         </div>
       </section>

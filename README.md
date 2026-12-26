@@ -22,8 +22,8 @@
   - 默认使用本地 `PyMuPDF` 零成本极速解析并自动检测稀疏文本扫描件；可按需配置与一键重跑 **智谱 GLM-OCR**、**MinerU 云端 v4**、**百度飞桨 PaddleOCR**（含自动分页切片、配图提取与回退链），重跑后保留手动校准的章节边界并继续严守防剧透红线。
 - **SQLite 多文献库、双模式导出与访达联动**
   - 本地 SQLite 持久化多篇文献进度与会话；支持「零消耗模板汇编」或「AI 提炼润色」导出含标准 YAML Frontmatter 的结构化 Markdown 精读笔记，无缝写入 **独立本地工作区（`~/Documents/CritiRead`）** 或 **Obsidian 仓库**，并支持 macOS 访达一键选目录与定位文件。
-- **Rust (Tauri v2) 轻量桌面端 + Web 双栖运行**
-  - 明亮克制的日光浅色极简界面，打包为独立 macOS `.app` / `.dmg`（内置 Python Sidecar 自动分配空闲端口与零僵尸进程退出），同时保留 `./start.sh` 浏览器开发模式。
+- **Rust (Tauri v2) 跨平台轻量桌面端 + Web 双栖运行**
+  - 明亮克制的日光浅色极简界面，通过 GitHub Actions 自动产出 **macOS（Apple Silicon `.dmg`）** 与 **Windows（x64 `*-setup.exe`）** 双平台安装包（内置 Python Sidecar 自动分配空闲端口、隐藏 Windows 控制台与零僵尸进程退出），同时保留 `./start.sh` 浏览器开发模式。
 
 ---
 
@@ -39,15 +39,18 @@
 
 ## 快速上手
 
-### 方式一：直接下载 macOS 安装包（推荐，Apple Silicon）
+### 方式一：直接下载桌面安装包（推荐，macOS & Windows 开箱即用）
 
-1. 前往本仓库 [GitHub Releases](https://github.com/qingchuannaitang/CritiRead/releases) 页面，下载最新 Apple Silicon 安装镜像 `CritiRead_0.1.0_aarch64.dmg`。
-2. 双击 `.dmg`，将 `CritiRead.app` 拖入 `/Applications`（应用程序）文件夹。
-3. **首次打开未公证应用放行说明**：由于开源发行包暂未接入 Apple Developer 付费公证，macOS Gatekeeper 首次打开时可能提示“无法验证开发者”或“已损坏”。在终端执行以下命令清除隔离属性后即可正常双击打开：
-   ```bash
-   xattr -cr /Applications/CritiRead.app
-   ```
-4. 首次冷启动内置后端引擎解压约需 20–30 秒；进入工作台后点击右上角 **「设置」** 填入任意一家大模型 API Key 即可开始精读。
+前往本仓库 [GitHub Releases](https://github.com/qingchuannaitang/CritiRead/releases) 页面，按系统下载最新安装包：
+
+- **macOS（Apple Silicon M1/M2/M3/M4）**：下载 `CritiRead_*_aarch64.dmg`，双击并将 `CritiRead.app` 拖入 `/Applications`（应用程序）。
+  - **首次打开未公证应用放行说明**：由于开源发行包暂未接入 Apple Developer 付费公证，macOS Gatekeeper 首次打开时可能提示“无法验证开发者”或“已损坏”。在终端执行以下命令清除隔离属性后即可正常双击打开：
+    ```bash
+    xattr -cr /Applications/CritiRead.app
+    ```
+- **Windows（x64）**：下载并运行 `CritiRead_*_x64-setup.exe`（NSIS 安装向导，支持简体中文、单用户免管理员安装）。
+  - **Windows SmartScreen 首次放行说明**：由于开源版本暂未购买商业代码签名证书，首次运行安装程序或启动软件时若出现 Windows Defender SmartScreen 保护提示，点击 **「更多信息」→「仍要运行」** 即可。
+- 首次冷启动内置后端引擎解压约需 20–30 秒；进入工作台后点击右上角 **「设置」** 填入任意一家大模型 API Key 即可开始精读。
 
 ### 方式二：本地源码一键启动（Web 模式 `./start.sh`）
 
@@ -97,14 +100,17 @@ CritiRead/
 ├── docs/
 │   ├── PRD.md              # 产品架构、物理防剧透数据流与全量 API 规格
 │   └── screenshots/        # 界面截图目录
+├── .github/workflows/
+│   └── release.yml         # GitHub Actions macOS + Windows 双平台自动构建与发版流水线
 ├── scripts/
-│   └── build_sidecar.sh    # PyInstaller 独立后端 Sidecar 打包脚本
+│   ├── build_sidecar.py    # 跨平台 PyInstaller 独立后端 Sidecar 打包与冒烟脚本
+│   └── build_sidecar.sh    # macOS/Linux 兼容薄包装脚本
 ├── backend/                # Python FastAPI + Uvicorn + PyMuPDF + SQLite + httpx
 ├── frontend/               # Next.js (App Router, TypeScript, Static Export) + Tailwind CSS
 └── src-tauri/              # Rust (Tauri v2) 桌面端外壳与 Sidecar 生命周期管理
 ```
 
-- **本地数据存储位置**：Web 开发模式存于 `backend/data/`（已被 `.gitignore` 严格忽略）；macOS 独立 `.app` 运行时自动存于 `~/Library/Application Support/com.critiread.app/data/`。所有论文 PDF、数据库与 API Key 均仅存本机，零遥测、零隐式云端上传。
+- **本地数据存储位置**：Web 开发模式存于 `backend/data/`（已被 `.gitignore` 严格忽略）；桌面端独立安装包运行时自动存于系统应用数据目录（macOS：`~/Library/Application Support/com.critiread.app/data/`；Windows：`%APPDATA%\com.critiread.app\data\`）。所有论文 PDF、数据库与 API Key 均仅存本机，零遥测、零隐式云端上传。
 
 ---
 

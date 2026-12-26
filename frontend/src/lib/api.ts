@@ -59,6 +59,40 @@ export function isTauriDesktop(): boolean {
   );
 }
 
+export type ClientPlatform = "macos" | "windows" | "linux";
+
+export function detectClientPlatform(): ClientPlatform {
+  if (typeof navigator === "undefined") {
+    return "macos";
+  }
+  const uaDataPlatform = (
+    navigator as unknown as { userAgentData?: { platform?: string } }
+  ).userAgentData?.platform;
+  const raw = `${uaDataPlatform || ""} ${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+  if (raw.includes("win")) {
+    return "windows";
+  }
+  if (raw.includes("mac")) {
+    return "macos";
+  }
+  return "linux";
+}
+
+export function isTauriMacOS(): boolean {
+  return isTauriDesktop() && detectClientPlatform() === "macos";
+}
+
+export function getFileManagerLabel(): string {
+  const plat = detectClientPlatform();
+  if (plat === "windows") {
+    return "资源管理器";
+  }
+  if (plat === "macos") {
+    return "访达";
+  }
+  return "文件管理器";
+}
+
 export function getApiBaseUrl(): string {
   return _activeApiBaseUrl;
 }

@@ -14,7 +14,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { isTauriDesktop } from "@/lib/api";
+import { isTauriMacOS } from "@/lib/api";
 import type { PaperSummary, WorkspaceMode } from "@/types/paper";
 
 export type HealthState = "checking" | "connected" | "disconnected";
@@ -56,10 +56,10 @@ export function TopNavbar({
 }: TopNavbarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [paperMenuOpen, setPaperMenuOpen] = useState(false);
-  const [isTauri, setIsTauri] = useState(false);
+  const [isMacDesktop, setIsMacDesktop] = useState(false);
 
   useEffect(() => {
-    setIsTauri(isTauriDesktop());
+    setIsMacDesktop(isTauriMacOS());
   }, []);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -88,7 +88,7 @@ export function TopNavbar({
     <header
       data-tauri-drag-region
       className={`relative z-30 flex h-13 shrink-0 items-center justify-between gap-3 bg-[#F3F6FA] ${
-        isTauri ? "pl-[84px] pr-4" : "px-4"
+        isMacDesktop ? "pl-[84px] pr-4" : "px-4"
       }`}
     >
       {/* Left: Sidebar Toggle + Brand + Soft Tonal Import Pill + Paper Switcher */}

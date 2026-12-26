@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   generatePaperMarkdown,
+  getFileManagerLabel,
   openExportFolder,
   savePaperMarkdownToLocal,
 } from "@/lib/api";
@@ -105,6 +106,11 @@ export function ExportMarkdownModal({
   const [copied, setCopied] = useState(false);
   const [savingLocal, setSavingLocal] = useState(false);
   const [revealingFinder, setRevealingFinder] = useState(false);
+  const [fileManagerLabel, setFileManagerLabel] = useState("访达");
+
+  useEffect(() => {
+    setFileManagerLabel(getFileManagerLabel());
+  }, []);
   const [saveFeedback, setSaveFeedback] = useState<{
     kind: "ok" | "error";
     text: string;
@@ -246,7 +252,7 @@ export function ExportMarkdownModal({
     } catch (err) {
       setSaveFeedback({
         kind: "error",
-        text: err instanceof Error ? err.message : "无法在访达中定位该文件",
+        text: err instanceof Error ? err.message : `无法在${fileManagerLabel}中定位该文件`,
       });
     } finally {
       setRevealingFinder(false);
@@ -498,7 +504,7 @@ export function ExportMarkdownModal({
                   ) : (
                     <ExternalLink className="h-3 w-3 text-[#5F6368]" />
                   )}
-                  在访达中定位
+                  在{fileManagerLabel}中定位
                 </button>
               )}
             </div>

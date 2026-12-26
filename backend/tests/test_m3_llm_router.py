@@ -556,9 +556,10 @@ class M3LLMRouterAndSettingsTest(unittest.TestCase):
         self.assertEqual(p["api_key_preview"], "sk-...a1b2")
         self.assertEqual(p["base_url"], "https://api.openai.com/v1")
 
-        # File permissions 0o600
-        mode = stat.S_IMODE(os.stat(self.store.path).st_mode)
-        self.assertEqual(mode, 0o600)
+        # File permissions 0o600 on Unix (gracefully skipped on Windows)
+        if os.name != "nt":
+            mode = stat.S_IMODE(os.stat(self.store.path).st_mode)
+            self.assertEqual(mode, 0o600)
 
         # Update name with blank api_key -> original secret preserved
         put_blank = client.put(

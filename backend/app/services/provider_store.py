@@ -90,7 +90,7 @@ class ProviderStore:
         try:
             fd = os.open(
                 str(tmp_path),
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
                 0o600,
             )
             with os.fdopen(fd, "wb") as fh:
@@ -99,10 +99,11 @@ class ProviderStore:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(str(tmp_path), str(self.path))
-            try:
-                os.chmod(self.path, 0o600)
-            except OSError:
-                pass
+            if os.name != "nt":
+                try:
+                    os.chmod(self.path, 0o600)
+                except OSError:
+                    pass
         finally:
             if fd is not None:
                 try:

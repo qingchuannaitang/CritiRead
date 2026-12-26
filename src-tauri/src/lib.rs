@@ -5,11 +5,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(target_os = "macos")]
 use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{AppHandle, Manager, RunEvent, Runtime};
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BackendInfoPayload {
@@ -106,7 +113,20 @@ fn terminate_child_gracefully(child: &mut Child) {
         }
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // Terminate entire PyInstaller --onefile process tree silently without flashing console
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = child.kill();
+    }
+
+    #[cfg(all(not(unix), not(windows)))]
     {
         let _ = child.kill();
     }
@@ -224,7 +244,11 @@ fn spawn_backend_sidecar(port: u16, data_dir: &Path) -> Result<(Child, String), 
             .parent()
             .unwrap_or(&manifest_dir)
             .join("backend");
+        #[cfg(windows)]
+        let venv_python = backend_dir.join(".venv").join("Scripts").join("python.exe");
+        #[cfg(not(windows))]
         let venv_python = backend_dir.join(".venv").join("bin").join("python");
+
         let entry_script = backend_dir.join("sidecar_entry.py");
 
         if venv_python.is_file() && entry_script.is_file() {
@@ -247,6 +271,9 @@ fn spawn_backend_sidecar(port: u16, data_dir: &Path) -> Result<(Child, String), 
             #[cfg(unix)]
             cmd.process_group(0);
 
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+
             let child = cmd
                 .spawn()
                 .map_err(|e| format!("启动开发态 Python 后端失败：{e}"))?;
@@ -255,7 +282,7 @@ fn spawn_backend_sidecar(port: u16, data_dir: &Path) -> Result<(Child, String), 
     }
 
     let sidecar_bin = find_packaged_sidecar()
-        .ok_or_else(|| "未找到内置 critiread-backend 可执行文件，请先执行 scripts/build_sidecar.sh".to_string())?;
+        .ok_or_else(|| "未找到内置 critiread-backend 可执行文件，请先执行 python scripts/build_sidecar.py".to_string())?;
 
     let mut cmd = Command::new(&sidecar_bin);
     cmd.arg("--host")
@@ -273,6 +300,9 @@ fn spawn_backend_sidecar(port: u16, data_dir: &Path) -> Result<(Child, String), 
 
     #[cfg(unix)]
     cmd.process_group(0);
+
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
 
     let child = cmd
         .spawn()
@@ -319,6 +349,7 @@ fn spawn_health_poller(port: u16, state: SharedBackendState) {
     });
 }
 
+#[cfg(target_os = "macos")]
 fn build_native_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
     let app_submenu = SubmenuBuilder::new(app, "CritiRead")
         .item(&PredefinedMenuItem::about(app, None, None)?)
@@ -363,8 +394,12 @@ fn get_backend_info(state: tauri::State<'_, SharedBackendState>) -> BackendInfoP
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
-        .menu(|app| build_native_menu(app))
+    let builder = tauri::Builder::default();
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(|app| build_native_menu(app));
+
+    let app = builder
         .setup(|app| {
             let handle = app.handle();
             let port = allocate_ephemeral_port().unwrap_or(18000);

@@ -1,0 +1,220 @@
+name: Release Desktop Installers (macOS & Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing Git tag to build and publish (e.g. v0.1.1; leave empty for current ref)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundle: dmg
+          - platform: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-build.txt
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install Python backend & PyInstaller dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt -r backend/requirements-build.txt
+
+      - name: Run full backend offline unit tests
+        working-directory: backend
+        run: python -B -m unittest discover -s tests -v
+
+      - name: Build and smoke-test Sidecar binary
+        run: python scripts/build_sidecar.py --target ${{ matrix.target }} --smoke-timeout 90
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend typecheck and static export build
+        working-directory: frontend
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Build macOS Tauri DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: ./frontend/node_modules/.bin/tauri build --config src-tauri/tauri.conf.json --target ${{ matrix.target }} --bundles dmg
+
+      - name: Build Windows Tauri NSIS installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\frontend\node_modules\.bin\tauri.cmd build --config src-tauri/tauri.conf.json --target ${{ matrix.target }} --bundles nsis
+
+      - name: Collect macOS installer artifact
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          shopt -s nullglob
+          files=(
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/dmg/*.dmg
+          )
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "ERROR: No .dmg installer produced!" >&2
+            exit 1
+          fi
+          cp "${files[@]}" release-artifacts/
+          ls -lh release-artifacts/
+
+      - name: Collect Windows installer artifact
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-artifacts | Out-Null
+          $files = @()
+          $paths = @(
+            "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe",
+            "src-tauri/target/release/bundle/nsis/*-setup.exe"
+          )
+          foreach ($p in $paths) {
+            $files += Get-ChildItem -Path $p -ErrorAction SilentlyContinue
+          }
+          if ($files.Count -eq 0) {
+            Write-Error "ERROR: No Windows NSIS *-setup.exe installer produced!"
+            exit 1
+          }
+          foreach ($f in $files) {
+            Copy-Item -Path $f.FullName -Destination "release-artifacts/" -Force
+          }
+          Get-ChildItem release-artifacts/
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all platform installers
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          ls -lh
+          sha256sum *.dmg *.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_TAG" != v* ]]; then
+            echo "ERROR: Release tag '$RELEASE_TAG' must start with 'v' (e.g. v0.1.1)." >&2
+            exit 1
+          fi
+
+          DMG_NAME="$(basename dist/*.dmg)"
+          EXE_NAME="$(basename dist/*.exe)"
+
+          cat > release_notes.md <<EOF
+          ## CritiRead ${RELEASE_TAG} — 双平台桌面端发布（macOS Apple Silicon & Windows x64）
+
+          **CritiRead** 是一款本地优先（Local-First）的科研文献批判性精读工作台，将「Nature 三阶段 / 七步骤」批判性阅读方法论产品化，支持代码级物理防剧透、多模型 BYOK 路由、可插拔高精度 OCR 解析与本地 / Obsidian 结构化笔记导出。
+
+          ### 本版本安装包资产
+          - **macOS (Apple Silicon M1/M2/M3/M4)**：\`${DMG_NAME}\`
+          - **Windows (x64)**：\`${EXE_NAME}\`
+          - **校验文件**：\`SHA256SUMS.txt\`
+
+          ---
+
+          ### 安装与首次运行放行说明
+
+          #### macOS（Apple Silicon）
+          1. 下载并挂载 \`${DMG_NAME}\`，将 \`CritiRead.app\` 拖入 \`/Applications\`（应用程序）。
+          2. 由于开源版本暂未接入 Apple Developer 付费公证，首次打开若提示“无法验证开发者”或“已损坏”，请在终端执行一次以下命令清除隔离属性后即可正常双击打开：
+             \`\`\`bash
+             xattr -cr /Applications/CritiRead.app
+             \`\`\`
+          3. 首次冷启动内置后端引擎解压约需 20–30 秒，启动完成后点击右上角 **「设置」** 填入任意一家大模型 API Key 即可使用。
+
+          #### Windows（x64）
+          1. 下载并运行 \`${EXE_NAME}\`（默认单用户免管理员安装，支持简体中文向导）。
+          2. 由于开源版本暂未购买商业代码签名证书，首次运行安装程序或软件时若触发 Windows Defender SmartScreen 蓝屏保护提示，请点击 **「更多信息」** → **「仍要运行」** 即可正常安装启动。
+          3. 桌面版数据独立保存于系统应用数据目录（零云端托管），首次进入后点击右上角 **「设置」** 填入 API Key 即可开始精读。
+          EOF
+
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists; uploading/replacing assets and updating notes..."
+            gh release upload "$RELEASE_TAG" dist/*.dmg dist/*.exe dist/SHA256SUMS.txt \
+              --repo "${{ github.repository }}" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --repo "${{ github.repository }}" \
+              --title "CritiRead ${RELEASE_TAG} (macOS & Windows)" \
+              --notes-file release_notes.md
+          else
+            gh release create "$RELEASE_TAG" dist/*.dmg dist/*.exe dist/SHA256SUMS.txt \
+              --repo "${{ github.repository }}" \
+              --title "CritiRead ${RELEASE_TAG} (macOS & Windows)" \
+              --notes-file release_notes.md
+          fi

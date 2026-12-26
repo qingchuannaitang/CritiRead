@@ -103,10 +103,12 @@ class M5SqliteAndExportTest(unittest.TestCase):
         self._real_snapshot_before = _snapshot_real_data_dir()
         self._old_data_dir = os.environ.get("CRITIREAD_DATA_DIR")
         self._old_home = os.environ.get("HOME")
+        self._old_userprofile = os.environ.get("USERPROFILE")
         self.tmpdir = Path(tempfile.mkdtemp(prefix="critiread_m5_test_"))
         self.fake_home = self.tmpdir / "home"
         self.fake_home.mkdir(parents=True, exist_ok=True)
         os.environ["HOME"] = str(self.fake_home)
+        os.environ["USERPROFILE"] = str(self.fake_home)
         os.environ["CRITIREAD_DATA_DIR"] = str(self.tmpdir)
         reset_db_init_cache()
 
@@ -185,6 +187,10 @@ class M5SqliteAndExportTest(unittest.TestCase):
             os.environ.pop("HOME", None)
         else:
             os.environ["HOME"] = self._old_home
+        if self._old_userprofile is None:
+            os.environ.pop("USERPROFILE", None)
+        else:
+            os.environ["USERPROFILE"] = self._old_userprofile
         shutil.rmtree(self.tmpdir, ignore_errors=True)
         # Hard guard: real backend/data/ must never be touched
         self.assertEqual(self._real_snapshot_before, _snapshot_real_data_dir())

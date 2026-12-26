@@ -1,6 +1,6 @@
 {
   "name": "critiread-frontend",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",
@@ -8,7 +8,7 @@
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit",
     "tauri:dev": "tauri dev --config ../src-tauri/tauri.conf.json",
-    "tauri:build": "bash ../scripts/build_sidecar.sh && tauri build --config ../src-tauri/tauri.conf.json",
+    "tauri:build": "python3 ../scripts/build_sidecar.py && tauri build --config ../src-tauri/tauri.conf.json",
     "postinstall": "node -e \"const fs=require('fs'),path=require('path'),src='node_modules/pdfjs-dist';if(fs.existsSync(path.join(src,'build/pdf.worker.min.mjs'))){fs.mkdirSync('public/pdfjs',{recursive:true});fs.copyFileSync(path.join(src,'build/pdf.worker.min.mjs'),'public/pdf.worker.min.mjs');for(const d of ['cmaps','standard_fonts','wasm']){const s=path.join(src,d);if(fs.existsSync(s))fs.cpSync(s,path.join('public/pdfjs',d),{recursive:true});}}\""
   },
   "dependencies": {

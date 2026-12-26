@@ -22,6 +22,7 @@ import {
 import {
   createProvider,
   deleteProvider,
+  getFileManagerLabel,
   testProviderConnection,
   updateProvider,
   updateRouting,
@@ -416,7 +417,7 @@ export function ModelSettingsModal({
                     ? "API Key 仅保存在本机 backend/data/providers.json（0600 权限），永不回显明文。"
                     : activeTab === "ocr"
                       ? "配置 GLM-OCR / MinerU / 百度飞桨高精度解析引擎与自动回退，严守第 1–5 步物理防剧透。"
-                      : "配置本地独立工作区或 Obsidian 仓库目录，一键保存并在访达中定位精读笔记。"}
+                      : `配置本地独立工作区或 Obsidian 仓库目录，一键保存并在${getFileManagerLabel()}中定位精读笔记。`}
                 </p>
               </div>
             </div>

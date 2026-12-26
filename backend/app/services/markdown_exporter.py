@@ -381,23 +381,89 @@ def _run_osascript(args: List[str]) -> subprocess.CompletedProcess[str]:
         args,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=120,
         check=False,
     )
 
 
+def _run_powershell_folder_picker(prompt: str) -> subprocess.CompletedProcess[str]:
+    ps_script = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+        "$dlg.Description = $env:CRITIREAD_PICK_PROMPT; "
+        "$dlg.ShowNewFolderButton = $true; "
+        "$res = $dlg.ShowDialog(); "
+        "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }"
+    )
+    env = os.environ.copy()
+    env["CRITIREAD_PICK_PROMPT"] = prompt
+    kwargs: Dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "env": env,
+        "timeout": 120,
+        "check": False,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    return subprocess.run(
+        ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+        **kwargs,
+    )
+
+
 def pick_folder_native(prompt: Optional[str] = None) -> PickFolderResponse:
-    """Open native macOS Finder folder chooser via osascript (graceful fallback on other OSes)."""
+    """Open native macOS Finder or Windows FolderBrowserDialog folder chooser."""
+    safe_prompt = re.sub(r"[\r\n\x00]+", " ", (prompt or "请选择 CritiRead 存储文件夹")).strip()[:100]
+
+    if sys.platform == "win32":
+        try:
+            proc = _run_powershell_folder_picker(safe_prompt)
+        except Exception as exc:
+            return PickFolderResponse(
+                supported=False,
+                cancelled=False,
+                path=None,
+                is_valid_obsidian_vault=False,
+                message=f"无法唤起 Windows 文件夹选择器，请手动输入文件夹路径（{exc}）",
+            )
+
+        if proc.returncode != 0:
+            err_text = (proc.stderr or "").strip()
+            return PickFolderResponse(
+                supported=False,
+                cancelled=False,
+                path=None,
+                is_valid_obsidian_vault=False,
+                message=f"无法打开系统文件夹选择器，请手动输入路径{f'：{err_text}' if err_text else ''}",
+            )
+
+        chosen_raw = (proc.stdout or "").strip()
+        if not chosen_raw:
+            return PickFolderResponse(supported=True, cancelled=True, path=None)
+
+        chosen_path = Path(chosen_raw).expanduser().resolve()
+        return PickFolderResponse(
+            supported=True,
+            cancelled=False,
+            path=str(chosen_path),
+            is_valid_obsidian_vault=(chosen_path / ".obsidian").is_dir(),
+        )
+
     if sys.platform != "darwin":
         return PickFolderResponse(
             supported=False,
             cancelled=False,
             path=None,
             is_valid_obsidian_vault=False,
-            message="当前系统不支持原生访达文件夹选择器，请直接在输入框手动填写路径",
+            message="当前系统不支持原生文件夹选择器，请直接在输入框手动填写路径",
         )
 
-    safe_prompt = re.sub(r"[\r\n\x00]+", " ", (prompt or "请选择 CritiRead 存储文件夹")).strip()[:100]
     cmd = [
         "osascript",
         "-e",
@@ -451,7 +517,19 @@ def pick_folder_native(prompt: Optional[str] = None) -> PickFolderResponse:
 
 
 def _run_file_manager_cmd(cmd: List[str]) -> None:
-    subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=True)
+    if sys.platform == "win32":
+        # explorer.exe commonly returns exit code 1 even on success; launch without check=True
+        subprocess.Popen(cmd)
+        return
+    subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+        check=True,
+    )
 
 
 def open_in_file_manager(raw_path: Optional[str] = None) -> OpenFolderResponse:
@@ -1022,7 +1100,7 @@ def save_markdown_to_local_dir(
         try:
             fd = os.open(
                 str(candidate_path),
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
                 0o644,
             )
             with os.fdopen(fd, "wb") as fh:

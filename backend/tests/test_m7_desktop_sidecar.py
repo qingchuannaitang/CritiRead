@@ -48,9 +48,11 @@ class TestM7DesktopSidecar(unittest.TestCase):
             "CRITIREAD_DATA_DIR": os.environ.get("CRITIREAD_DATA_DIR"),
             "CRITIREAD_EXTRA_ORIGINS": os.environ.get("CRITIREAD_EXTRA_ORIGINS"),
             "HOME": os.environ.get("HOME"),
+            "USERPROFILE": os.environ.get("USERPROFILE"),
         }
         os.environ["CRITIREAD_DATA_DIR"] = str(self.tmp_data)
         os.environ["HOME"] = str(self.tmp_home)
+        os.environ["USERPROFILE"] = str(self.tmp_home)
 
     def tearDown(self) -> None:
         for k, v in self._orig_env.items():
@@ -107,6 +109,7 @@ class TestM7DesktopSidecar(unittest.TestCase):
 
         env = os.environ.copy()
         env["HOME"] = str(self.tmp_home)
+        env["USERPROFILE"] = str(self.tmp_home)
         env["CRITIREAD_DATA_DIR"] = str(self.tmp_data)
 
         proc = subprocess.Popen(
@@ -161,13 +164,13 @@ class TestM7DesktopSidecar(unittest.TestCase):
             )
         finally:
             if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
+                proc.terminate()
                 try:
                     proc.wait(timeout=8)
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait(timeout=3)
-            self.assertIsNotNone(proc.returncode, "Sidecar process must exit cleanly after SIGTERM")
+            self.assertIsNotNone(proc.returncode, "Sidecar process must exit cleanly after terminate")
 
 
 if __name__ == "__main__":
