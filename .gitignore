@@ -1,0 +1,61 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+providers.json
+ocr_settings.json
+export_settings.json
+*.db
+*.sqlite
+*.sqlite3
+
+# Backend local runtime data & build artifacts
+backend/data/
+backend/build/
+data/
+
+# Tauri / Rust desktop build artifacts & installers
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+*.dmg
+*.app
+
+# Python virtual environments & caches
+.venv/
+backend/.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node.js / Next.js dependencies & build artifacts
+node_modules/
+frontend/node_modules/
+frontend/public/pdfjs/
+frontend/public/pdf.worker.min.mjs
+.next/
+frontend/.next/
+out/
+frontend/out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local AI workspace governance docs (never publish to open-source repo)
+AGENTS.md
+**/AGENTS.md
+.agents/
+项目入口*.md
+项目总览*.md
+问题与报错日志*.md
+项目经验候选*.md
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

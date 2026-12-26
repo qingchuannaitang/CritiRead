@@ -1,0 +1,10 @@
+{
+  "name": "critiread-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "sidecar:build": "bash ./scripts/build_sidecar.sh",
+    "tauri:dev": "./frontend/node_modules/.bin/tauri dev",
+    "tauri:build": "bash ./scripts/build_sidecar.sh && ./frontend/node_modules/.bin/tauri build"
+  }
+}
