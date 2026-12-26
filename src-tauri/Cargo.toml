@@ -3,6 +3,7 @@ name = "critiread"
 version = "0.1.1"
 description = "CritiRead — Local-First Critical Scientific Literature Workbench"
 authors = ["CritiRead"]
+license = "AGPL-3.0-only"
 edition = "2021"
 
 [lib]

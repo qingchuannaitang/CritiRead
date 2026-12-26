@@ -1,5 +1,7 @@
 # CritiRead
 
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+
 **CritiRead** 是一款本地优先（Local-First）的科研文献批判性精读工作台。它将「三阶段 / 七步骤」批判性阅读方法论产品化，支持自带多家大模型 API Key（BYOK）、代码级物理防剧透、可插拔高精度 OCR 解析、Obsidian / 本地结构化导出以及基于 Rust (Tauri v2) 的轻量原生桌面端。
 
 > 传统「AI 一键总结」往往让读者跳过实验设计与原始图表，直接被作者的 Discussion 牵引。CritiRead 在第 1–5 步由后端从源头物理剔除讨论区，帮助你先基于方法与原始数据形成独立判断，再到第 6–7 步解锁讨论并展开批判性对撞。
@@ -28,8 +30,6 @@
 ---
 
 ## 界面预览
-
-> 请将 2–3 张实机界面截图放入 `docs/screenshots/` 目录即可自动展示：
 
 | 双栏精读工作台（连续滚动 PDF + 7 步教练） | 物理防剧透锁定与多模态读图 | 统一设置（多模型 BYOK / OCR / 导出） |
 | :---: | :---: | :---: |
@@ -93,7 +93,8 @@ npm run tauri:build
 
 ```text
 CritiRead/
-├── LICENSE                 # MIT 开源协议
+├── LICENSE                 # GNU AGPL-3.0 开源协议
+├── THIRD_PARTY_NOTICES.md  # 第三方开源组件与协议声明
 ├── README.md
 ├── package.json            # 根目录桌面端快捷脚本（sidecar:build / tauri:dev / tauri:build）
 ├── start.sh                # Web 模式一键启动脚本（macOS / Linux）
@@ -117,4 +118,4 @@ CritiRead/
 ## 免责声明与开源协议
 
 - **免责声明**：CritiRead 的七步精读流程设计灵感源自学术界公开的批判性文献阅读教学框架（如 *Nature* Career Column 等关于科学文献批判性阅读的方法论文章）。本项目为**独立开发的第三方开源软件**，与 **Springer Nature** 及其旗下任何期刊、品牌或机构**无任何官方关联、授权或背书关系**。AI 输出仅作批判性辅助，最终学术判断由读者本人独立负责。
-- **开源协议**：本项目基于 [MIT License](LICENSE) 开源。
+- **开源协议**：本项目采用 [**GNU AGPL-3.0 (`AGPL-3.0-only`)**](LICENSE) 开源（合规兼容核心依赖 PyMuPDF）。个人与科研学习可自由免费使用与本地修改；若进行二次分发、修改发布或部署为对外网络服务，须遵循 GNU AGPL-3.0 同等开源条款公开完整对应源码并保留原版权声明，**严禁闭源换皮商用**。第三方依赖许可清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
