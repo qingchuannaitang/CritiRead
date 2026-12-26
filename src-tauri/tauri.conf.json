@@ -4,8 +4,14 @@
   "version": "0.1.1",
   "identifier": "com.critiread.app",
   "build": {
-    "beforeDevCommand": "node -e \"const fs=require('fs'),cp=require('child_process');const cwd=fs.existsSync('frontend')?'frontend':'../frontend';cp.execSync('npm run dev',{cwd,stdio:'inherit'});\"",
-    "beforeBuildCommand": "node -e \"const fs=require('fs'),cp=require('child_process');const cwd=fs.existsSync('frontend')?'frontend':'../frontend';cp.execSync('npm run build',{cwd,stdio:'inherit'});\"",
+    "beforeDevCommand": {
+      "script": "npm run dev",
+      "cwd": "../frontend"
+    },
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "../frontend"
+    },
     "devUrl": "http://localhost:3000",
     "frontendDist": "../frontend/out"
   },
