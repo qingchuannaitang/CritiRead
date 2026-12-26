@@ -1,0 +1,28 @@
+CritiRead
+Copyright (C) 2026 王鸿涛 (qingchuannaitang)
+
+CritiRead is a local-first critical scientific literature reading workbench
+(desktop & web) featuring a structured 3-phase / 7-step critical reading
+workflow, code-level physical anti-spoiler isolation of Discussion sections,
+BYOK multi-model routing, pluggable high-precision OCR, and structured
+Markdown / Obsidian export.
+
+License
+-------
+This project is licensed under the GNU Affero General Public License v3.0 only
+(SPDX-License-Identifier: AGPL-3.0-only).
+
+- The complete, unmodified official text of the GNU AGPL-3.0 license is
+  provided in the accompanying `LICENSE` file.
+- Notices and license attributions for third-party open-source components
+  (including PyMuPDF under GNU AGPL-3.0) are listed in `THIRD_PARTY_NOTICES.md`.
+- Contribution terms and the lightweight Contributor License Agreement (CLA)
+  are stated in `CONTRIBUTING.md`.
+
+Independent Project Disclaimer
+------------------------------
+CritiRead's 7-step reading workflow draws inspiration from publicly available
+academic critical reading frameworks (such as methodology articles published in
+the Nature Career Column). CritiRead is an independent open-source software
+project and is NOT affiliated with, endorsed by, sponsored by, or officially
+connected to Springer Nature or any of its journals or subsidiaries.

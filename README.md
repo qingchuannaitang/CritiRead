@@ -93,8 +93,10 @@ npm run tauri:build
 
 ```text
 CritiRead/
-├── LICENSE                 # GNU AGPL-3.0 开源协议
+├── LICENSE                 # GNU AGPL-3.0 官方原文（未改动）
+├── NOTICE                  # 项目版权、协议与独立开源声明
 ├── THIRD_PARTY_NOTICES.md  # 第三方开源组件与协议声明
+├── CONTRIBUTING.md         # 贡献指南与轻量级 CLA
 ├── README.md
 ├── package.json            # 根目录桌面端快捷脚本（sidecar:build / tauri:dev / tauri:build）
 ├── start.sh                # Web 模式一键启动脚本（macOS / Linux）
@@ -115,7 +117,11 @@ CritiRead/
 
 ---
 
-## 免责声明与开源协议
+## 免责声明与许可证 (License)
 
-- **免责声明**：CritiRead 的七步精读流程设计灵感源自学术界公开的批判性文献阅读教学框架（如 *Nature* Career Column 等关于科学文献批判性阅读的方法论文章）。本项目为**独立开发的第三方开源软件**，与 **Springer Nature** 及其旗下任何期刊、品牌或机构**无任何官方关联、授权或背书关系**。AI 输出仅作批判性辅助，最终学术判断由读者本人独立负责。
-- **开源协议**：本项目采用 [**GNU AGPL-3.0 (`AGPL-3.0-only`)**](LICENSE) 开源（合规兼容核心依赖 PyMuPDF）。个人与科研学习可自由免费使用与本地修改；若进行二次分发、修改发布或部署为对外网络服务，须遵循 GNU AGPL-3.0 同等开源条款公开完整对应源码并保留原版权声明，**严禁闭源换皮商用**。第三方依赖许可清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- **独立项目免责声明**：CritiRead 的七步精读流程设计灵感源自学术界公开的批判性文献阅读教学框架（如 *Nature* Career Column 等关于科学文献批判性阅读的方法论文章）。本项目为**独立开发的第三方开源软件**，与 **Springer Nature** 及其旗下任何期刊、品牌或机构**无任何官方关联、授权或背书关系**。AI 输出仅作批判性辅助，最终学术判断由读者本人独立负责。
+- **许可证（License）**：
+
+  Copyright (C) 2026 王鸿涛 (qingchuannaitang)。本项目以 **GNU AGPL-3.0-only**（GNU Affero 通用公共许可证 第 3 版）发布，见 [`LICENSE`](./LICENSE)（标准 AGPL-3.0 全文，未改动）与 [`NOTICE`](./NOTICE)；第三方开源组件声明见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。个人与科研学习可自由免费使用与修改；二次分发或部署为网络服务须遵循 AGPL-3.0 同等开源条款，严禁闭源换皮商用。
+
+  贡献代码前请阅读并同意 [`CONTRIBUTING.md`](./CONTRIBUTING.md) 中的贡献者许可协议（CLA）。
