@@ -15,8 +15,10 @@ from app.routers.ocr import router as ocr_router
 from app.routers.papers import router as papers_router
 from app.routers.sessions import router as sessions_router
 from app.routers.settings import router as settings_router
+from app.routers.system import router as system_router
 from app.services.db import init_and_migrate_db
 from app.services.markdown_exporter import init_export_storage
+from app.version import APP_VERSION
 
 
 DEFAULT_CORS_ORIGINS: List[str] = [
@@ -57,12 +59,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 class HealthResponse(BaseModel):
     status: str = "ok"
     service: str = "critiread-backend"
+    version: str = APP_VERSION
 
 
 app = FastAPI(
     title="CritiRead Backend",
-    version="0.7.0",
-    description="CritiRead local backend API (Milestone 7: Tauri v2 desktop Sidecar, pluggable OCR, SQLite library & 7-step engine)",
+    version=APP_VERSION,
+    description="CritiRead local backend API (Tauri v2 desktop Sidecar, pluggable OCR, SQLite library & 7-step engine)",
     lifespan=lifespan,
 )
 
@@ -85,9 +88,14 @@ app.include_router(settings_router)
 app.include_router(ocr_router)
 app.include_router(sessions_router)
 app.include_router(export_router)
+app.include_router(system_router)
 
 
 @app.get("/api/health", response_model=HealthResponse, tags=["system"])
 async def health_check() -> HealthResponse:
     """Verify that the CritiRead local backend is running."""
-    return HealthResponse(status="ok", service="critiread-backend")
+    return HealthResponse(
+        status="ok",
+        service="critiread-backend",
+        version=APP_VERSION,
+    )

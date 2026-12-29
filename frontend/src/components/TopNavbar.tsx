@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowUpCircle,
   BookOpen,
   ChevronDown,
   Cpu,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { isTauriMacOS } from "@/lib/api";
 import type { PaperSummary, WorkspaceMode } from "@/types/paper";
+import type { UpdateCheckResponse } from "@/types/system";
 
 export type HealthState = "checking" | "connected" | "disconnected";
 
@@ -28,6 +30,7 @@ interface TopNavbarProps {
   mode: WorkspaceMode;
   activeModelLabel: string | null;
   sidebarOpen: boolean;
+  updateInfo?: UpdateCheckResponse | null;
   onToggleSidebar: () => void;
   onModeChange: (mode: WorkspaceMode) => void;
   onUploadFile: (file: File) => void;
@@ -35,6 +38,7 @@ interface TopNavbarProps {
   onRecheckHealth: () => void;
   onOpenModelSettings: () => void;
   onOpenExportModal: () => void;
+  onOpenUpdateModal?: () => void;
 }
 
 export function TopNavbar({
@@ -46,6 +50,7 @@ export function TopNavbar({
   mode,
   activeModelLabel,
   sidebarOpen,
+  updateInfo = null,
   onToggleSidebar,
   onModeChange,
   onUploadFile,
@@ -53,6 +58,7 @@ export function TopNavbar({
   onRecheckHealth,
   onOpenModelSettings,
   onOpenExportModal,
+  onOpenUpdateModal,
 }: TopNavbarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [paperMenuOpen, setPaperMenuOpen] = useState(false);
@@ -282,6 +288,20 @@ export function TopNavbar({
             {activeModelLabel ? activeModelLabel : "未配置模型"}
           </span>
         </button>
+
+        {updateInfo?.has_update && updateInfo.latest_version && onOpenUpdateModal && (
+          <button
+            type="button"
+            onClick={onOpenUpdateModal}
+            title={`发现 CritiRead 新版本 v${updateInfo.latest_version}，点击查看更新并下载`}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F5EC] px-3 py-1.5 text-xs font-medium text-[#1E6E3E] transition-colors hover:bg-[#D8EFE1]"
+          >
+            <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">
+              新版本 v{updateInfo.latest_version}
+            </span>
+          </button>
+        )}
 
         <button
           type="button"

@@ -33,6 +33,7 @@ import type {
   SessionPatchPayload,
   SessionStreamEvent,
 } from "@/types/session";
+import type { UpdateCheckResponse } from "@/types/system";
 
 const DEFAULT_WEB_API_BASE = (
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000"
@@ -636,4 +637,41 @@ export async function reparsePaper(
     }
   );
   return parseJsonOrThrow<PaperDetail>(response);
+}
+
+export async function fetchUpdateCheck(
+  force = false
+): Promise<UpdateCheckResponse> {
+  const baseUrl = await resolveApiBaseUrl();
+  const response = await fetch(
+    `${baseUrl}/api/system/update-check?force=${force ? "true" : "false"}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    }
+  );
+  return parseJsonOrThrow<UpdateCheckResponse>(response);
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!trimmed) return;
+  if (isTauriDesktop()) {
+    try {
+      const baseUrl = await resolveApiBaseUrl();
+      const response = await fetch(`${baseUrl}/api/system/open-url`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: trimmed }),
+      });
+      if (response.ok) {
+        return;
+      }
+    } catch {
+      // Fall back to window.open below
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.open(trimmed, "_blank", "noopener,noreferrer");
+  }
 }

@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, Loader2, X } from "lucide-react";
+import { AlertCircle, ArrowUpCircle, Loader2, X } from "lucide-react";
 import {
   deletePaper,
   fetchExportSettings,
@@ -13,6 +13,7 @@ import {
   fetchPaperSession,
   fetchProviderSettings,
   fetchTauriBackendInfo,
+  fetchUpdateCheck,
   getApiBaseUrl,
   isTauriDesktop,
   patchPaperSections,
@@ -29,6 +30,7 @@ import { PaperLibrarySidebar } from "@/components/PaperLibrarySidebar";
 import { ReadingWorkspacePane } from "@/components/ReadingWorkspacePane";
 import { SectionCalibratorModal } from "@/components/SectionCalibratorModal";
 import { TopNavbar, type HealthState } from "@/components/TopNavbar";
+import { UpdateModal } from "@/components/UpdateModal";
 import type { ExportSettingsResponse, SettingsTab } from "@/types/export";
 import type { OcrSettingsResponse } from "@/types/ocr";
 import type {
@@ -46,6 +48,7 @@ import type {
   SessionStreamEvent,
   SessionStreamMeta,
 } from "@/types/session";
+import type { UpdateCheckResponse } from "@/types/system";
 
 const PdfReaderPane = dynamic(() => import("@/components/PdfReaderPane"), {
   ssr: false,
@@ -114,6 +117,14 @@ export function Workbench() {
   const [desktopBootStatus, setDesktopBootStatus] = useState<string>(
     "正在启动本地精读引擎..."
   );
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(
+    null
+  );
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState<boolean>(false);
+  const [updateBannerDismissed, setUpdateBannerDismissed] =
+    useState<boolean>(false);
+  const initialUpdateCheckedRef = useRef<boolean>(false);
 
   const mode: WorkspaceMode = session?.mode ?? fallbackMode;
   const currentStep = session?.current_step ?? fallbackStep;
@@ -182,6 +193,53 @@ export function Workbench() {
       // Backend might be offline; ignore silently
     }
   }, []);
+
+  const handleCheckUpdate = useCallback(async (force = false) => {
+    setCheckingUpdate(true);
+    try {
+      const res = await fetchUpdateCheck(force);
+      setUpdateInfo(res);
+      if (res.has_update && res.latest_version) {
+        try {
+          const dismissed = window.localStorage.getItem(
+            "critiread_dismissed_update_version"
+          );
+          setUpdateBannerDismissed(!force && dismissed === res.latest_version);
+        } catch {
+          setUpdateBannerDismissed(false);
+        }
+        if (force) {
+          setUpdateModalOpen(true);
+        }
+      }
+    } catch {
+      // Ignore silent update check failures
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
+
+  const handleDismissUpdateVersion = useCallback((version: string) => {
+    setUpdateBannerDismissed(true);
+    try {
+      window.localStorage.setItem(
+        "critiread_dismissed_update_version",
+        version
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (healthState === "connected" && !initialUpdateCheckedRef.current) {
+      initialUpdateCheckedRef.current = true;
+      const timer = window.setTimeout(() => {
+        void handleCheckUpdate(false);
+      }, 1500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [healthState, handleCheckUpdate]);
 
   const openUnifiedSettings = useCallback(
     (tab: SettingsTab = "models") => {
@@ -851,6 +909,7 @@ export function Workbench() {
         mode={mode}
         activeModelLabel={activeModelLabel}
         sidebarOpen={sidebarOpen}
+        updateInfo={updateInfo}
         onToggleSidebar={handleToggleSidebar}
         onModeChange={(nextMode) => void handleModeChange(nextMode)}
         onUploadFile={handleUploadFile}
@@ -861,6 +920,7 @@ export function Workbench() {
           void refreshExportSettings();
           setExportModalOpen(true);
         }}
+        onOpenUpdateModal={() => setUpdateModalOpen(true)}
       />
 
       {desktopBooting && (
@@ -876,6 +936,42 @@ export function Workbench() {
           </div>
         </div>
       )}
+
+      {updateInfo?.has_update &&
+        updateInfo.latest_version &&
+        !updateBannerDismissed && (
+          <div className="mx-3 mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E7F5EC] px-4 py-2 text-xs text-[#1E6E3E]">
+            <div className="flex items-center gap-2">
+              <ArrowUpCircle className="h-4 w-4 shrink-0" />
+              <span>
+                发现 CritiRead 新版本{" "}
+                <strong className="font-mono">
+                  v{updateInfo.latest_version}
+                </strong>
+                （当前 v{updateInfo.current_version}），支持下载覆盖升级且完整保留本地文献与
+                API Key。
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="rounded-full bg-[#1E6E3E] px-3 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#165730]"
+              >
+                查看更新并下载
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleDismissUpdateVersion(updateInfo.latest_version!)
+                }
+                className="rounded-full px-2 py-1 text-[11px] text-[#1E6E3E]/80 hover:bg-black/[0.05] hover:text-[#1E6E3E]"
+              >
+                稍后提醒
+              </button>
+            </div>
+          </div>
+        )}
 
       {bannerNotice && (
         <div
@@ -1010,6 +1106,13 @@ export function Workbench() {
         settings={providerSettings}
         ocrSettings={ocrSettings}
         exportSettings={exportSettings}
+        updateInfo={updateInfo}
+        checkingUpdate={checkingUpdate}
+        onCheckUpdate={(force) => void handleCheckUpdate(force)}
+        onOpenUpdateModal={() => {
+          setModelSettingsOpen(false);
+          setUpdateModalOpen(true);
+        }}
         onClose={() => setModelSettingsOpen(false)}
         onSettingsChange={(next) => {
           setProviderSettings(next);
@@ -1021,6 +1124,13 @@ export function Workbench() {
         onExportSettingsChange={(next) => {
           setExportSettings(next);
         }}
+      />
+
+      <UpdateModal
+        open={updateModalOpen}
+        updateInfo={updateInfo}
+        onClose={() => setUpdateModalOpen(false)}
+        onDismissVersion={handleDismissUpdateVersion}
       />
 
       <ExportMarkdownModal

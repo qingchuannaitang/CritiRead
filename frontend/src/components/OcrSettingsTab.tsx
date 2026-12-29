@@ -6,6 +6,10 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  KeyRound,
   Loader2,
   Pencil,
   PlugZap,
@@ -18,6 +22,7 @@ import {
 import {
   createOcrEngine,
   deleteOcrEngine,
+  openExternalUrl,
   testOcrEngineConnection,
   updateOcrEngine,
   updateOcrRouting,
@@ -100,6 +105,15 @@ export function OcrSettingsTab({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [ocrGuideOpen, setOcrGuideOpen] = useState<boolean>(
+    engines.length === 0
+  );
+
+  useEffect(() => {
+    if (engines.length === 0) {
+      setOcrGuideOpen(true);
+    }
+  }, [engines.length]);
 
   useEffect(() => {
     setRoutingDraft(serverRouting);
@@ -134,6 +148,32 @@ export function OcrSettingsTab({
     () => OCR_PRESETS.find((p) => p.provider_type === form.provider_type),
     [form.provider_type]
   );
+
+  const mineruPreset = useMemo(
+    () => OCR_PRESETS.find((p) => p.provider_type === "mineru")!,
+    []
+  );
+
+  const paddlePreset = useMemo(
+    () => OCR_PRESETS.find((p) => p.provider_type === "paddle_ocr")!,
+    []
+  );
+
+  const openPresetQuickAdd = (preset: OcrPreset) => {
+    setEditingEngine(null);
+    setForm({
+      name: preset.label,
+      provider_type: preset.provider_type,
+      api_url: preset.api_url,
+      api_key: "",
+      model: preset.model,
+      auth_scheme: preset.auth_scheme,
+      enabled: true,
+    });
+    setFormError(null);
+    setDraftTestResult(null);
+    setFormOpen(true);
+  };
 
   const applyPreset = (preset: OcrPreset) => {
     setForm((prev) => ({
@@ -610,6 +650,74 @@ export function OcrSettingsTab({
           </div>
         )}
 
+        {/* MinerU & Baidu PaddleOCR API Key Onboarding Guides */}
+        <div className="mt-2.5 rounded-2xl bg-white/95 p-3.5 shadow-[0_1px_2px_rgba(31,31,31,0.04)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setOcrGuideOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-left text-xs font-semibold text-[#1F1F1F] hover:text-[#333333]"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-[#5F6368]" />
+              <span>MinerU 与百度飞桨 PaddleOCR API Key 申请引导</span>
+              {ocrGuideOpen ? (
+                <ChevronUp className="h-3.5 w-3.5 text-[#80868B]" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-[#80868B]" />
+              )}
+            </button>
+            <span className="text-[11px] text-[#80868B]">
+              两者均提供免费解析额度，按需配置即可
+            </span>
+          </div>
+
+          {ocrGuideOpen && (
+            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+              {[mineruPreset, paddlePreset].map((preset) => (
+                <div
+                  key={preset.key}
+                  className="flex flex-col justify-between rounded-xl bg-[#F4F6F9] p-3.5"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#1F1F1F]">
+                        {preset.label}
+                      </span>
+                      <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10px] text-[#5F6368]">
+                        {preset.auth_scheme}
+                      </span>
+                    </div>
+                    <ol className="mt-2 list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-[#5F6368]">
+                      {preset.guideSteps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ol>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openPresetQuickAdd(preset)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#E8EEF6] px-3 py-1 text-[11px] font-medium text-[#1F1F1F] transition-colors hover:bg-[#DCE5F2]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>一键预填</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openExternalUrl(preset.applyUrl)}
+                      className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-medium text-[#1F1F1F] shadow-[0_1px_2px_rgba(31,31,31,0.05)] transition-colors hover:bg-[#E8EEF6]"
+                    >
+                      <span>{preset.applyLabel}</span>
+                      <ExternalLink className="h-3 w-3 text-[#5F6368]" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {formOpen && (
           <form
             onSubmit={handleSaveForm}
@@ -659,8 +767,30 @@ export function OcrSettingsTab({
             )}
 
             {activePresetHint && (
-              <div className="rounded-xl bg-[#F4F6F9] px-3.5 py-2 text-[11px] leading-relaxed text-[#5F6368]">
-                {activePresetHint.tip}
+              <div className="rounded-xl bg-[#F4F6F9] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#5F6368]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-[#1F1F1F]">
+                    {activePresetHint.label} 接入说明
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openExternalUrl(activePresetHint.applyUrl)
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#1F1F1F] shadow-[0_1px_2px_rgba(31,31,31,0.05)] hover:bg-[#E8EEF6]"
+                  >
+                    <span>{activePresetHint.applyLabel}</span>
+                    <ExternalLink className="h-3 w-3 text-[#5F6368]" />
+                  </button>
+                </div>
+                <p className="mt-1">{activePresetHint.tip}</p>
+                {activePresetHint.guideSteps.length > 0 && (
+                  <ol className="mt-1.5 list-decimal space-y-0.5 pl-4">
+                    {activePresetHint.guideSteps.map((step, idx) => (
+                      <li key={idx}>{step}</li>
+                    ))}
+                  </ol>
+                )}
               </div>
             )}
 
@@ -762,9 +892,23 @@ export function OcrSettingsTab({
               </div>
 
               <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-[#5F6368]">
-                  {activePresetHint?.keyLabel ?? "API Key / Token"}
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-[#5F6368]">
+                    {activePresetHint?.keyLabel ?? "API Key / Token"}
+                  </label>
+                  {activePresetHint && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void openExternalUrl(activePresetHint.applyUrl)
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5F6368] transition-colors hover:text-[#1F1F1F]"
+                    >
+                      <span>{activePresetHint.applyLabel}</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
                 <input
                   type="password"
                   autoComplete="off"

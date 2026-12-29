@@ -5,14 +5,20 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  ArrowUpCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
+  ExternalLink,
   Eye,
   FolderOutput,
+  KeyRound,
   Loader2,
   Pencil,
   PlugZap,
   Plus,
+  RefreshCw,
   Route,
   ScanText,
   Settings2,
@@ -23,6 +29,7 @@ import {
   createProvider,
   deleteProvider,
   getFileManagerLabel,
+  openExternalUrl,
   testProviderConnection,
   updateProvider,
   updateRouting,
@@ -43,6 +50,7 @@ import type {
   RoutingConfig,
   SettingsResponse,
 } from "@/types/provider";
+import { APP_VERSION, type UpdateCheckResponse } from "@/types/system";
 
 interface ModelSettingsModalProps {
   open: boolean;
@@ -50,6 +58,10 @@ interface ModelSettingsModalProps {
   settings: SettingsResponse | null;
   ocrSettings: OcrSettingsResponse | null;
   exportSettings: ExportSettingsResponse | null;
+  updateInfo?: UpdateCheckResponse | null;
+  checkingUpdate?: boolean;
+  onCheckUpdate?: (force: boolean) => void;
+  onOpenUpdateModal?: () => void;
   onClose: () => void;
   onSettingsChange: (next: SettingsResponse) => void;
   onOcrSettingsChange: (next: OcrSettingsResponse) => void;
@@ -82,6 +94,10 @@ export function ModelSettingsModal({
   settings,
   ocrSettings,
   exportSettings,
+  updateInfo = null,
+  checkingUpdate = false,
+  onCheckUpdate,
+  onOpenUpdateModal,
   onClose,
   onSettingsChange,
   onOcrSettingsChange,
@@ -121,6 +137,18 @@ export function ModelSettingsModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [deepseekGuideOpen, setDeepseekGuideOpen] = useState<boolean>(
+    providers.length === 0
+  );
+  const [manualCheckFeedback, setManualCheckFeedback] = useState<string | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (providers.length === 0) {
+      setDeepseekGuideOpen(true);
+    }
+  }, [providers.length]);
 
   useEffect(() => {
     setRoutingDraft(serverRouting);
@@ -163,7 +191,43 @@ export function ModelSettingsModal({
     [enabledProviders, routingDraft.chat_provider_id]
   );
 
+  const deepseekPreset = useMemo(
+    () => PROVIDER_PRESETS.find((p) => p.key === "deepseek")!,
+    []
+  );
+
+  const matchedFormPreset = useMemo(() => {
+    const urlLower = form.base_url.trim().toLowerCase();
+    const nameLower = form.name.trim().toLowerCase();
+    return (
+      PROVIDER_PRESETS.find(
+        (p) =>
+          p.key !== "custom_openai" &&
+          (urlLower.includes(
+            p.base_url.replace(/^https?:\/\//i, "").split("/")[0].toLowerCase()
+          ) ||
+            nameLower === p.label.toLowerCase())
+      ) ?? null
+    );
+  }, [form.base_url, form.name]);
+
   if (!open) return null;
+
+  const openDeepseekQuickAdd = () => {
+    setEditingProvider(null);
+    setForm({
+      name: deepseekPreset.label,
+      protocol: deepseekPreset.protocol,
+      base_url: deepseekPreset.base_url,
+      api_key: "",
+      model: deepseekPreset.model,
+      supports_vision: deepseekPreset.supports_vision,
+      enabled: true,
+    });
+    setFormError(null);
+    setDraftTestResult(null);
+    setFormOpen(true);
+  };
 
   const openAddForm = () => {
     setEditingProvider(null);
@@ -427,14 +491,58 @@ export function ModelSettingsModal({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="shrink-0 rounded-full p-1.5 text-[#5F6368] transition-colors hover:bg-black/[0.045] hover:text-[#1F1F1F]"
-              aria-label="关闭设置"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {updateInfo?.has_update && updateInfo.latest_version ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenUpdateModal?.()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F5EC] px-3 py-1 text-[11px] font-medium text-[#1E6E3E] transition-colors hover:bg-[#D8EFE1]"
+                >
+                  <ArrowUpCircle className="h-3.5 w-3.5" />
+                  <span>新版本 v{updateInfo.latest_version} · 下载</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded-full bg-[#F4F6F9] px-2.5 py-1 font-mono text-[11px] text-[#5F6368]">
+                    v{updateInfo?.current_version ?? APP_VERSION}
+                  </span>
+                  {onCheckUpdate && (
+                    <button
+                      type="button"
+                      disabled={checkingUpdate}
+                      onClick={() => {
+                        setManualCheckFeedback("checked");
+                        onCheckUpdate(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#F4F6F9] px-2.5 py-1 text-[11px] font-medium text-[#5F6368] transition-colors hover:bg-[#E8EEF6] hover:text-[#1F1F1F] disabled:opacity-50"
+                      title="检查 GitHub 最新版本"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${checkingUpdate ? "animate-spin" : ""}`}
+                      />
+                      <span>
+                        {checkingUpdate
+                          ? "检查中..."
+                          : manualCheckFeedback &&
+                              updateInfo?.checked &&
+                              !updateInfo.has_update
+                            ? "已是最新"
+                            : "检查更新"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="shrink-0 rounded-full p-1.5 text-[#5F6368] transition-colors hover:bg-black/[0.045] hover:text-[#1F1F1F]"
+                aria-label="关闭设置"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           <div className="mt-3 flex items-center">
@@ -707,6 +815,57 @@ export function ModelSettingsModal({
               </div>
             )}
 
+            {/* DeepSeek API Key Onboarding Guide Card */}
+            <div className="mt-2.5 rounded-2xl bg-white/95 p-3.5 shadow-[0_1px_2px_rgba(31,31,31,0.04)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeepseekGuideOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-left text-xs font-semibold text-[#1F1F1F] hover:text-[#333333]"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-[#5F6368]" />
+                  <span>DeepSeek API Key 申请与快速配置引导（默认 deepseek-flash）</span>
+                  {deepseekGuideOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5 text-[#80868B]" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 text-[#80868B]" />
+                  )}
+                </button>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={openDeepseekQuickAdd}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#E8EEF6] px-3 py-1 text-[11px] font-medium text-[#1F1F1F] transition-colors hover:bg-[#DCE5F2]"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>一键预填 DeepSeek</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openExternalUrl(
+                        deepseekPreset.applyUrl ??
+                          "https://platform.deepseek.com/api_keys"
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-[#F4F6F9] px-3 py-1 text-[11px] font-medium text-[#1F1F1F] transition-colors hover:bg-[#E8EEF6]"
+                  >
+                    <span>前往申请 API Key</span>
+                    <ExternalLink className="h-3 w-3 text-[#5F6368]" />
+                  </button>
+                </div>
+              </div>
+
+              {deepseekGuideOpen && deepseekPreset.guideSteps && (
+                <ol className="mt-2.5 list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-[#5F6368]">
+                  {deepseekPreset.guideSteps.map((step, idx) => (
+                    <li key={idx}>{step}</li>
+                  ))}
+                </ol>
+              )}
+            </div>
+
             {/* Add / Edit Form Panel */}
             {formOpen && (
               <form
@@ -738,17 +897,50 @@ export function ModelSettingsModal({
                       快捷预设一键填充（模型名与 Base URL 均可自由手动修改）
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {PROVIDER_PRESETS.map((preset) => (
-                        <button
-                          key={preset.key}
-                          type="button"
-                          onClick={() => applyPreset(preset)}
-                          className="rounded-full bg-[#F4F6F9] px-3 py-1 text-xs text-[#1F1F1F] transition-colors hover:bg-[#E8EEF6]"
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
+                      {PROVIDER_PRESETS.map((preset) => {
+                        const isSelected =
+                          matchedFormPreset?.key === preset.key;
+                        return (
+                          <button
+                            key={preset.key}
+                            type="button"
+                            onClick={() => applyPreset(preset)}
+                            className={`rounded-full px-3 py-1 text-xs transition-colors ${
+                              isSelected
+                                ? "bg-[#E8EEF6] font-medium text-[#1F1F1F]"
+                                : "bg-[#F4F6F9] text-[#1F1F1F] hover:bg-[#E8EEF6]"
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
                     </div>
+                  </div>
+                )}
+
+                {matchedFormPreset?.guideSteps && (
+                  <div className="rounded-xl bg-[#F4F6F9] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#5F6368]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-[#1F1F1F]">
+                      <span>{matchedFormPreset.label} 申请指引</span>
+                      {matchedFormPreset.applyUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openExternalUrl(matchedFormPreset.applyUrl!)
+                          }
+                          className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#1F1F1F] shadow-[0_1px_2px_rgba(31,31,31,0.05)] hover:bg-[#E8EEF6]"
+                        >
+                          <span>{matchedFormPreset.applyLabel}</span>
+                          <ExternalLink className="h-3 w-3 text-[#5F6368]" />
+                        </button>
+                      )}
+                    </div>
+                    <ol className="mt-1.5 list-decimal space-y-0.5 pl-4">
+                      {matchedFormPreset.guideSteps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ol>
                   </div>
                 )}
 
@@ -826,9 +1018,25 @@ export function ModelSettingsModal({
                   </div>
 
                   <div className="md:col-span-2">
-                    <label className="block text-xs font-medium text-[#5F6368]">
-                      API Key
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="block text-xs font-medium text-[#5F6368]">
+                        API Key
+                      </label>
+                      {matchedFormPreset?.applyUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void openExternalUrl(matchedFormPreset.applyUrl!)
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5F6368] transition-colors hover:text-[#1F1F1F]"
+                        >
+                          <span>
+                            {matchedFormPreset.applyLabel ?? "前往获取 API Key"}
+                          </span>
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="password"
                       autoComplete="off"
