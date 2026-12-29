@@ -4,11 +4,13 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 #[cfg(target_os = "macos")]
 use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{AppHandle, Manager, RunEvent, Runtime};
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
@@ -24,6 +26,7 @@ pub struct BackendInfoPayload {
     pub ready: bool,
     pub mode: String,
     pub data_dir: String,
+    pub status_message: Option<String>,
     pub error: Option<String>,
 }
 
@@ -51,16 +54,31 @@ impl SharedBackendState {
         }
     }
 
+    fn set_status(&self, msg: &str) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.info.status_message = Some(msg.to_string());
+        }
+    }
+
+    fn set_child_and_mode(&self, child: Child, mode: String) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.child = Some(child);
+            guard.info.mode = mode;
+        }
+    }
+
     fn set_ready(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.info.ready = true;
             guard.info.error = None;
+            guard.info.status_message = None;
         }
     }
 
     fn set_error(&self, msg: String) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.info.ready = false;
+            guard.info.mode = "error".to_string();
             guard.info.error = Some(msg);
         }
     }
@@ -105,8 +123,6 @@ fn terminate_child_gracefully(child: &mut Child) {
 
     #[cfg(unix)]
     {
-        // Send SIGTERM to the entire process group first so PyInstaller --onefile bootloader
-        // and its unpacked Python child both shut down cleanly and release temp _MEI dirs.
         unsafe {
             libc::kill(-(pid as i32), libc::SIGTERM);
             libc::kill(pid as i32, libc::SIGTERM);
@@ -115,7 +131,6 @@ fn terminate_child_gracefully(child: &mut Child) {
 
     #[cfg(windows)]
     {
-        // Terminate entire PyInstaller --onefile process tree silently without flashing console
         let _ = Command::new("taskkill")
             .args(["/F", "/T", "/PID", &pid.to_string()])
             .creation_flags(CREATE_NO_WINDOW)
@@ -135,7 +150,7 @@ fn terminate_child_gracefully(child: &mut Child) {
     while Instant::now() < deadline {
         match child.try_wait() {
             Ok(Some(_)) => return,
-            Ok(None) => std::thread::sleep(Duration::from_millis(80)),
+            Ok(None) => std::thread::sleep(Duration::from_millis(60)),
             Err(_) => break,
         }
     }
@@ -193,51 +208,203 @@ fn resolve_data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(app_data)
 }
 
-fn find_packaged_sidecar() -> Option<PathBuf> {
-    let exe_path = std::env::current_exe().ok()?;
-    let exe_dir = exe_path.parent()?;
-
-    let mut candidates: Vec<PathBuf> = Vec::new();
+fn sidecar_exe_filename() -> &'static str {
     #[cfg(windows)]
     {
-        candidates.push(exe_dir.join("critiread-backend.exe"));
+        "critiread-backend.exe"
     }
     #[cfg(not(windows))]
     {
-        candidates.push(exe_dir.join("critiread-backend"));
+        "critiread-backend"
+    }
+}
+
+fn locate_sidecar_tar(resource_dir: Option<PathBuf>) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(res_dir) = resource_dir {
+        candidates.push(res_dir.join("sidecar-runtime.tar"));
+        candidates.push(res_dir.join("resources").join("sidecar-runtime.tar"));
+    }
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            candidates.push(exe_dir.join("sidecar-runtime.tar"));
+            if let Some(contents_dir) = exe_dir.parent() {
+                candidates.push(contents_dir.join("Resources").join("sidecar-runtime.tar"));
+            }
+        }
+    }
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("sidecar-runtime.tar"),
+    );
+
+    candidates.into_iter().find(|p| {
+        p.is_file() && p.metadata().map(|m| m.len() > 2048).unwrap_or(false)
+    })
+}
+
+fn unpack_tar_archive(tar_path: &Path, dest_dir: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut cmd = {
+        let system_root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let sys_tar = system_root.join("System32").join("tar.exe");
+        let program = if sys_tar.is_file() {
+            sys_tar
+        } else {
+            PathBuf::from("tar")
+        };
+        let mut c = Command::new(program);
+        c.arg("-xf")
+            .arg(tar_path)
+            .arg("-C")
+            .arg(dest_dir)
+            .creation_flags(CREATE_NO_WINDOW);
+        c
+    };
+
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let os_tar = Path::new("/usr/bin/tar");
+        let program = if os_tar.is_file() {
+            os_tar
+        } else {
+            Path::new("tar")
+        };
+        let mut c = Command::new(program);
+        c.arg("-xpf").arg(tar_path).arg("-C").arg(dest_dir);
+        c
+    };
+
+    let output = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("无法调用系统 tar 解压引擎归档：{e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "系统 tar 解压失败 ({}): {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_extracted_onedir_sidecar(
+    tar_path: &Path,
+    data_dir: &Path,
+    state: &SharedBackendState,
+) -> Result<PathBuf, String> {
+    let meta = std::fs::metadata(tar_path)
+        .map_err(|e| format!("无法读取内置引擎归档 {}: {e}", tar_path.display()))?;
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let version = env!("CARGO_PKG_VERSION");
+    let fingerprint = format!("{version}-{}-{mtime_secs}", meta.len());
+
+    let runtime_root = data_dir
+        .parent()
+        .unwrap_or(data_dir)
+        .join("sidecar-runtime");
+    let version_dir = runtime_root.join(format!("v{version}"));
+    let ready_marker = version_dir.join(".ready");
+    let exe_path = version_dir.join(sidecar_exe_filename());
+
+    // Fast path: already extracted for this exact version & build (0ms overhead!)
+    if exe_path.is_file() {
+        if let Ok(saved) = std::fs::read_to_string(&ready_marker) {
+            if saved.trim() == fingerprint {
+                return Ok(exe_path);
+            }
+        }
     }
 
-    // Fallback for running unbundled binary directly from target/release or target/debug
-    if let Some(target_dir) = exe_dir.parent().and_then(|p| p.parent()) {
-        let bins_dir = target_dir.join("binaries");
-        if let Ok(entries) = std::fs::read_dir(&bins_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with("critiread-backend") {
-                    candidates.push(entry.path());
+    // First-ever launch for this version: extract once into persistent versioned dir
+    state.set_status("首次启动正在准备本地运行环境（仅需一次）...");
+    std::fs::create_dir_all(&runtime_root)
+        .map_err(|e| format!("无法创建运行环境目录 {}: {e}", runtime_root.display()))?;
+
+    // Remove stale previous versions / partial extractions to avoid disk bloat
+    if let Ok(entries) = std::fs::read_dir(&runtime_root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let _ = std::fs::remove_dir_all(&p);
+            } else {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+
+    let staging_dir = runtime_root.join(format!(".extracting-{}", std::process::id()));
+    std::fs::create_dir_all(&staging_dir)
+        .map_err(|e| format!("无法创建解压临时目录 {}: {e}", staging_dir.display()))?;
+
+    if let Err(err) = unpack_tar_archive(tar_path, &staging_dir) {
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        return Err(format!("解压本地引擎运行环境失败：{err}"));
+    }
+
+    let mut rename_err: Option<std::io::Error> = None;
+    for attempt in 0..5 {
+        match std::fs::rename(&staging_dir, &version_dir) {
+            Ok(()) => {
+                rename_err = None;
+                break;
+            }
+            Err(err) => {
+                rename_err = Some(err);
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_millis(100));
                 }
             }
         }
     }
+    if let Some(err) = rename_err {
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        return Err(format!("切换本地引擎目录失败：{err}"));
+    }
 
-    let manifest_bins = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries");
-    if let Ok(entries) = std::fs::read_dir(&manifest_bins) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("critiread-backend") {
-                candidates.push(entry.path());
-            }
+    if !exe_path.is_file() {
+        return Err(format!(
+            "解压完成但未找到内置引擎可执行文件：{}",
+            exe_path.display()
+        ));
+    }
+
+    #[cfg(unix)]
+    {
+        if let Ok(m) = std::fs::metadata(&exe_path) {
+            let mut perms = m.permissions();
+            perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(&exe_path, perms);
         }
     }
 
-    candidates.into_iter().find(|p| p.is_file())
+    std::fs::write(&ready_marker, &fingerprint)
+        .map_err(|e| format!("写入运行环境就绪标记失败：{e}"))?;
+
+    Ok(exe_path)
 }
 
-fn spawn_backend_sidecar(port: u16, data_dir: &Path) -> Result<(Child, String), String> {
+fn spawn_backend_sidecar(
+    port: u16,
+    data_dir: &Path,
+    resource_dir: Option<PathBuf>,
+    state: &SharedBackendState,
+) -> Result<(Child, String), String> {
     let port_str = port.to_string();
     let data_dir_str = data_dir.to_string_lossy().to_string();
 
-    // In debug mode, prefer launching workspace venv Python directly so Python edits need no PyInstaller rebuild
+    // In debug mode, prefer launching workspace venv Python directly so Python edits need no rebuild
     if cfg!(debug_assertions) {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let backend_dir = manifest_dir
@@ -252,6 +419,7 @@ fn spawn_backend_sidecar(port: u16, data_dir: &Path) -> Result<(Child, String), 
         let entry_script = backend_dir.join("sidecar_entry.py");
 
         if venv_python.is_file() && entry_script.is_file() {
+            state.set_status("正在启动开发态本地后端...");
             let mut cmd = Command::new(&venv_python);
             cmd.current_dir(&backend_dir)
                 .arg(&entry_script)
@@ -281,8 +449,13 @@ fn spawn_backend_sidecar(port: u16, data_dir: &Path) -> Result<(Child, String), 
         }
     }
 
-    let sidecar_bin = find_packaged_sidecar()
-        .ok_or_else(|| "未找到内置 critiread-backend 可执行文件，请先执行 python scripts/build_sidecar.py".to_string())?;
+    let tar_path = locate_sidecar_tar(resource_dir).ok_or_else(|| {
+        "未找到内置 sidecar-runtime.tar 引擎归档，请先执行 python3 scripts/build_sidecar.py"
+            .to_string()
+    })?;
+
+    let sidecar_bin = ensure_extracted_onedir_sidecar(&tar_path, data_dir, state)?;
+    state.set_status("正在连接本地文献解析引擎...");
 
     let mut cmd = Command::new(&sidecar_bin);
     cmd.arg("--host")
@@ -307,16 +480,16 @@ fn spawn_backend_sidecar(port: u16, data_dir: &Path) -> Result<(Child, String), 
     let child = cmd
         .spawn()
         .map_err(|e| format!("启动内置 Sidecar ({}) 失败：{e}", sidecar_bin.display()))?;
-    Ok((child, "bundled_sidecar".to_string()))
+    Ok((child, "bundled_onedir".to_string()))
 }
 
 fn probe_health_once(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(350)) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
         return false;
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
     let req = format!(
         "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
     );
@@ -329,8 +502,23 @@ fn probe_health_once(port: u16) -> bool {
     resp.contains("200 OK") && resp.contains("critiread-backend")
 }
 
-fn spawn_health_poller(port: u16, state: SharedBackendState) {
+fn spawn_bootstrap_and_poller(
+    port: u16,
+    data_dir: PathBuf,
+    resource_dir: Option<PathBuf>,
+    state: SharedBackendState,
+) {
     std::thread::spawn(move || {
+        match spawn_backend_sidecar(port, &data_dir, resource_dir, &state) {
+            Ok((child, mode)) => {
+                state.set_child_and_mode(child, mode);
+            }
+            Err(err_msg) => {
+                state.set_error(err_msg);
+                return;
+            }
+        }
+
         let deadline = Instant::now() + Duration::from_secs(45);
         while Instant::now() < deadline {
             if let Some(exit_err) = state.check_child_exited() {
@@ -341,7 +529,7 @@ fn spawn_health_poller(port: u16, state: SharedBackendState) {
                 state.set_ready();
                 return;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(75));
         }
         if !state.snapshot().ready {
             state.set_error("本地精读引擎启动超时（45s），请检查终端日志".to_string());
@@ -404,27 +592,20 @@ pub fn run() {
             let handle = app.handle();
             let port = allocate_ephemeral_port().unwrap_or(18000);
             let base_url = format!("http://127.0.0.1:{port}");
+            let resource_dir = handle.path().resource_dir().ok();
 
-            let (data_dir_str, child_res) = match resolve_data_dir(handle) {
+            let shared = match resolve_data_dir(handle) {
                 Ok(dir) => {
-                    let s = dir.to_string_lossy().to_string();
-                    let spawned = spawn_backend_sidecar(port, &dir);
-                    (s, spawned)
-                }
-                Err(err) => (String::new(), Err(err)),
-            };
-
-            let shared = match child_res {
-                Ok((child, mode)) => {
                     let info = BackendInfoPayload {
                         base_url,
                         ready: false,
-                        mode,
-                        data_dir: data_dir_str,
+                        mode: "starting".to_string(),
+                        data_dir: dir.to_string_lossy().to_string(),
+                        status_message: Some("正在启动本地文献解析引擎...".to_string()),
                         error: None,
                     };
-                    let st = SharedBackendState::new(info, Some(child));
-                    spawn_health_poller(port, st.clone());
+                    let st = SharedBackendState::new(info, None);
+                    spawn_bootstrap_and_poller(port, dir, resource_dir, st.clone());
                     st
                 }
                 Err(err_msg) => {
@@ -432,7 +613,8 @@ pub fn run() {
                         base_url,
                         ready: false,
                         mode: "error".to_string(),
-                        data_dir: data_dir_str,
+                        data_dir: String::new(),
+                        status_message: None,
                         error: Some(err_msg),
                     };
                     SharedBackendState::new(info, None)

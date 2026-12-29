@@ -121,11 +121,11 @@ class M8WindowsCrossPlatformTest(unittest.TestCase):
 
         self.assertEqual(
             mod.sidecar_binary_name("aarch64-apple-darwin"),
-            "critiread-backend-aarch64-apple-darwin",
+            "critiread-backend",
         )
         self.assertEqual(
             mod.sidecar_binary_name("x86_64-pc-windows-msvc"),
-            "critiread-backend-x86_64-pc-windows-msvc.exe",
+            "critiread-backend.exe",
         )
 
         win_rustc = subprocess.CompletedProcess(
@@ -141,8 +141,8 @@ class M8WindowsCrossPlatformTest(unittest.TestCase):
             python_exe=Path("python"),
             target_triple="x86_64-pc-windows-msvc",
         )
-        self.assertIn("--onefile", cmd)
-        self.assertIn("critiread-backend-x86_64-pc-windows-msvc", cmd)
+        self.assertIn("--onedir", cmd)
+        self.assertIn("critiread-backend", cmd)
         self.assertIn("pymupdf", cmd)
         self.assertIn("certifi", cmd)
         self.assertIn("python_multipart", cmd)

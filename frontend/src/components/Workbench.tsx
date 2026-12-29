@@ -222,7 +222,7 @@ export function Workbench() {
       setDesktopBooting(true);
       setHealthState("checking");
       setHealthError(null);
-      const deadline = Date.now() + 25000;
+      const deadline = Date.now() + 45000;
 
       while (!cancelled && Date.now() < deadline) {
         const info = await fetchTauriBackendInfo();
@@ -233,10 +233,24 @@ export function Workbench() {
           setDesktopBooting(false);
           return;
         }
+        if (info?.status_message) {
+          setDesktopBootStatus(info.status_message);
+        }
+        if (info?.ready && info.base_url) {
+          setHealthState("connected");
+          setDesktopBooting(false);
+          void Promise.all([
+            refreshPaperList(),
+            refreshProviderSettings(),
+            refreshOcrSettings(),
+            refreshExportSettings(),
+          ]);
+          return;
+        }
         if (info?.base_url) {
           try {
             const controller = new AbortController();
-            const timer = window.setTimeout(() => controller.abort(), 1500);
+            const timer = window.setTimeout(() => controller.abort(), 800);
             const h = await fetchHealth(controller.signal);
             window.clearTimeout(timer);
             if (!cancelled && h.status === "ok") {
@@ -254,8 +268,7 @@ export function Workbench() {
             // Sidecar still starting up; continue silent polling
           }
         }
-        setDesktopBootStatus("正在初始化本地文献解析引擎...");
-        await new Promise((resolve) => window.setTimeout(resolve, 350));
+        await new Promise((resolve) => window.setTimeout(resolve, 120));
       }
 
       if (!cancelled) {
@@ -275,6 +288,19 @@ export function Workbench() {
     refreshOcrSettings,
     refreshExportSettings,
   ]);
+
+  // Prevent accidental WebView navigation when dropping files outside the PDF drop zone
+  useEffect(() => {
+    const preventNav = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("dragover", preventNav);
+    window.addEventListener("drop", preventNav);
+    return () => {
+      window.removeEventListener("dragover", preventNav);
+      window.removeEventListener("drop", preventNav);
+    };
+  }, []);
 
   const handleToggleSidebar = () => {
     setSidebarOpen((prev) => {
@@ -938,6 +964,7 @@ export function Workbench() {
               session={session}
               mode={mode}
               currentStep={currentStep}
+              currentPage={currentPage}
               spoilerLocked={spoilerLocked}
               hasConfiguredModel={hasConfiguredModel}
               streaming={streaming}
@@ -956,6 +983,7 @@ export function Workbench() {
               onStopStream={stopActiveStream}
               onResetSession={() => void handleResetSession()}
               onOpenModelSettings={() => openUnifiedSettings("models")}
+              onOpenCalibrator={() => setCalibratorOpen(true)}
               onOpenExportModal={() => {
                 void refreshExportSettings();
                 setExportModalOpen(true);

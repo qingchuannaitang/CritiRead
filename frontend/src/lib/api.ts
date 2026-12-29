@@ -46,6 +46,7 @@ export interface TauriBackendInfo {
   ready: boolean;
   mode: string;
   data_dir: string;
+  status_message?: string | null;
   error: string | null;
 }
 

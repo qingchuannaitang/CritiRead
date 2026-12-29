@@ -38,17 +38,24 @@ def get_papers_root() -> Path:
     return _db_get_papers_root()
 PAPER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
-NUM_PREFIX = r"(?:(?:\d+(?:\.\d+)*|[IVXLC]+|[A-Z])\s*[\.\)]\s+|\d+\s+)?"
+NUM_PREFIX = (
+    r"(?:第?[一二三四五六七八九十百]+\s*[章节部分、.．]\s*|"
+    r"(?:\d+(?:\.\d+)*|[IVXLC]+|[A-Z])\s*[\.\)、．]\s*|\d+\s+)?"
+)
 
 SECTION_HEADING_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     (
         "abstract",
-        re.compile(rf"^{NUM_PREFIX}(?:abstract|summary)\s*[:—\-]?$", re.IGNORECASE),
+        re.compile(
+            rf"^{NUM_PREFIX}(?:abstract|summary|摘\s*要|内容提要|提\s*要)\s*[:：—\-]?$",
+            re.IGNORECASE,
+        ),
     ),
     (
         "introduction",
         re.compile(
-            rf"^{NUM_PREFIX}(?:introduction|background(?:\s+and\s+motivation)?)\s*:?$",
+            rf"^{NUM_PREFIX}(?:introduction|background(?:\s+and\s+motivation)?|"
+            r"引\s*言|前\s*言|绪\s*论|背\s*景(?:与目的)?)\s*[:：]?$",
             re.IGNORECASE,
         ),
     ),
@@ -58,7 +65,8 @@ SECTION_HEADING_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
             rf"^{NUM_PREFIX}(?:materials?\s+and\s+methods?|methods?\s+and\s+materials?|"
             r"methodology|experimental\s+(?:section|procedures?|design|setup)|"
             r"patients?\s+and\s+methods?|study\s+design|online\s+methods?|"
-            r"star\s*\+?\s*methods?|methods?)\s*:?$",
+            r"star\s*\+?\s*methods?|methods?|"
+            r"材料与方法|资料与方法|研究方法|实验方法|对象与方法|方法与材料|方法学|方\s*法)\s*[:：]?$",
             re.IGNORECASE,
         ),
     ),
@@ -66,7 +74,7 @@ SECTION_HEADING_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
         "results",
         re.compile(
             rf"^{NUM_PREFIX}(?:results?|findings?|experimental\s+results?|"
-            r"empirical\s+results?)\s*:?$",
+            r"empirical\s+results?|研究结果|实验结果|结\s*果)\s*[:：]?$",
             re.IGNORECASE,
         ),
     ),
@@ -75,14 +83,17 @@ SECTION_HEADING_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
         re.compile(
             rf"^{NUM_PREFIX}(?:discussion(?:\s+and\s+conclusions?)?|general\s+discussion|"
             r"conclusions?(?:\s+and\s+(?:discussion|future\s+work))?|"
-            r"concluding\s+remarks?|summary\s+and\s+conclusions?)\s*:?$",
+            r"concluding\s+remarks?|summary\s+and\s+conclusions?|limitations?|"
+            r"讨\s*论(?:与结论)?|结\s*论(?:与讨论|与展望)?|总结与展望|小结与展望|"
+            r"局限性(?:与展望)?|研究局限(?:性)?|未来展望|展\s*望|结\s*语|小\s*结)\s*[:：]?$",
             re.IGNORECASE,
         ),
     ),
     (
         "references",
         re.compile(
-            rf"^{NUM_PREFIX}(?:references?|bibliography|literature\s+cited|works\s+cited)\s*:?$",
+            rf"^{NUM_PREFIX}(?:references?|bibliography|literature\s+cited|works\s+cited|"
+            r"参考文献|引用文献)\s*[:：]?$",
             re.IGNORECASE,
         ),
     ),
@@ -93,35 +104,46 @@ SECTION_HEADING_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
             r"competing\s+(?:financial\s+)?interests?|conflicts?\s+of\s+interest|"
             r"declaration\s+of\s+(?:competing\s+)?interests?|author\s+contributions?|"
             r"data\s+availability|code\s+availability|ethics\s+declarations?|"
-            r"supplementary\s+(?:information|materials?))\s*:?$",
+            r"supplementary\s+(?:information|materials?)|"
+            r"致\s*谢|基金资助|资助信息|资金支持|利益冲突(?:声明)?|作者贡献(?:声明)?|"
+            r"伦理声明|数据可用性(?:声明)?|补充材料|附\s*录)\s*[:：]?$",
             re.IGNORECASE,
         ),
     ),
 )
 
-INLINE_ABSTRACT_RE = re.compile(r"^(?:abstract|summary)\s*[:—\-]\s*(.+)$", re.IGNORECASE)
+INLINE_ABSTRACT_RE = re.compile(
+    r"^(?:(?:abstract|summary)\s*[:：—\-]\s*(.+)|摘\s*要(?:\s*[:：—\-]\s*|\s+)(.{8,}))$",
+    re.IGNORECASE,
+)
 DISCUSSION_LINE_RE = re.compile(
     rf"^\s*{NUM_PREFIX}(?:discussion(?:\s+and\s+conclusions?)?|general\s+discussion|"
     r"conclusions?(?:\s+and\s+(?:discussion|future\s+work))?|concluding\s+remarks?|"
-    r"summary\s+and\s+conclusions?)\s*:?\s*$",
+    r"summary\s+and\s+conclusions?|limitations?|"
+    r"讨\s*论(?:与结论)?|结\s*论(?:与讨论|与展望)?|总结与展望|小结与展望|"
+    r"局限性(?:与展望)?|研究局限(?:性)?|未来展望|展\s*望|结\s*语|小\s*结)\s*[:：]?\s*$",
     re.IGNORECASE,
 )
 FIGURE_REF_RE = re.compile(
-    r"\b(?:Fig\.?|Figures?|Tables?)\s*(?:\d+|[IVX]+|S\d+|[A-Z]\d*)\b",
+    r"(?:\b(?:Fig\.?|Figures?|Tables?)\s*(?:\d+|[IVX]+|S\d+|[A-Z]\d*)\b|"
+    r"(?:附图|附表|图|表)\s*(?:S?\d+|[一二三四五六七八九十]+)(?=\s|[:：.．、，,）)—\-]|$))",
     re.IGNORECASE,
 )
 FUNDING_RE = re.compile(
-    r"\b(?:funding|funded\s+by|supported\s+by|grant\s+(?:no\.?|number)|acknowledg(?:e)?ments?)\b",
+    r"(?:\b(?:funding|funded\s+by|supported\s+by|grant\s+(?:no\.?|number)|acknowledg(?:e)?ments?)\b|"
+    r"基金资助|资助项目|国家自然科学基金|重点研发计划|经费支持|资金支持|致\s*谢)",
     re.IGNORECASE,
 )
 COMPETING_RE = re.compile(
-    r"\b(?:competing\s+(?:financial\s+)?interests?|conflicts?\s+of\s+interest|"
-    r"declaration\s+of\s+(?:competing\s+)?interests?|no\s+competing\s+interests?)\b",
+    r"(?:\b(?:competing\s+(?:financial\s+)?interests?|conflicts?\s+of\s+interest|"
+    r"declaration\s+of\s+(?:competing\s+)?interests?|no\s+competing\s+interests?)\b|"
+    r"利益冲突|无利益冲突|竞争性利益)",
     re.IGNORECASE,
 )
 NOISE_TITLE_RE = re.compile(
     r"^(?:doi\s*:|https?://|vol\.|volume\b|issue\b|article\b|research\s+article\b|"
-    r"original\s+article\b|nature\b|science\b|cell\b|published\b|received\b|accepted\b|\d+)$",
+    r"original\s+article\b|nature\b|science\b|cell\b|published\b|received\b|accepted\b|\d+|"
+    r"综述|论著|研究论文|临床研究|基础研究|专家共识|指南|关键词|摘\s*要|收稿.*)$",
     re.IGNORECASE,
 )
 
@@ -307,7 +329,7 @@ def _match_heading(line: LineInfo, body_size: float) -> Optional[str]:
         return "abstract"
 
     # Regular heading lines should not look like normal sentences ending in a period
-    if text.endswith(".") and not re.match(r"^\d+\.$", text):
+    if text.endswith((".", "。")) and not re.match(r"^\d+\.$", text):
         return None
 
     layout_ok = (
@@ -513,7 +535,7 @@ def _extract_pymupdf_structure(
                 if j == 0:
                     inline_m = INLINE_ABSTRACT_RE.match(ln.text) if anchor.key == "abstract" else None
                     if inline_m:
-                        body_texts.append(inline_m.group(1).strip())
+                        body_texts.append((inline_m.group(1) or inline_m.group(2) or "").strip())
                     continue
                 body_texts.append(ln.text)
 
@@ -811,7 +833,7 @@ def detect_sections_from_markdown_pages(
             key: Optional[str] = "abstract"
         else:
             key = None
-            if not (cand.endswith(".") and not re.match(r"^\d+\.$", cand)):
+            if not (cand.endswith((".", "。")) and not re.match(r"^\d+\.$", cand)):
                 for sec_key, pattern in SECTION_HEADING_PATTERNS:
                     if pattern.match(cand):
                         key = sec_key
@@ -877,7 +899,7 @@ def detect_sections_from_markdown_pages(
                 norm0 = _normalize_heading_text(ln)
                 inline_m = INLINE_ABSTRACT_RE.match(norm0) if key == "abstract" else None
                 if inline_m:
-                    body_lines.append(inline_m.group(1).strip())
+                    body_lines.append((inline_m.group(1) or inline_m.group(2) or "").strip())
                 continue
             body_lines.append(ln)
 

@@ -34,8 +34,8 @@ from app.services.pdf_parser import (
 )
 
 _SESSION_LOCK = threading.Lock()
-MAX_SECTION_CHARS = 7500
-MAX_FALLBACK_CHARS = 9000
+MAX_SECTION_CHARS = 8500
+MAX_FALLBACK_CHARS = 14000
 
 
 def _now_iso() -> str:
@@ -410,6 +410,23 @@ def build_paper_context_block(
             f"- funding_page: {sec.metadata.funding_page}, competing_interests_page: {sec.metadata.competing_interests_page}\n"
             f"{_clip(sec.metadata.funding_text or sec.metadata.text, 1800)}"
         )
+        if sec.metadata.funding_page is None and sec.metadata.competing_interests_page is None:
+            ref_start = (
+                sec.references.start_page
+                if sec.references.detected and sec.references.start_page
+                else paper.total_pages
+            )
+            tail_start = max(1, ref_start - 1)
+            tail_end = min(paper.total_pages, ref_start)
+            tail_text = _fallback_pages_text(
+                paper,
+                spoiler_locked=False,
+                start_page=tail_start,
+                end_page=tail_end,
+                limit=2200,
+            )
+            if tail_text:
+                parts.append(f"## 后部资助/利益声明兜底摘录 (p.{tail_start}–{tail_end})\n{tail_text}")
         if sec.discussion_conclusion.detected and sec.discussion_conclusion.text:
             parts.append(
                 f"## Discussion & Conclusion (p.{sec.discussion_conclusion.start_page}–{sec.discussion_conclusion.end_page})\n"
@@ -433,7 +450,7 @@ def build_paper_context_block(
 
 
 def _update_thread_notes_from_user_msg(session: ReadingSession, text: str) -> None:
-    clean = re.sub(r"\s+", " ", text).strip()[:600]
+    clean = re.sub(r"\s+", " ", text).strip()[:2000]
     if not clean or session.mode != "coach":
         return
     step = session.current_step
@@ -459,21 +476,38 @@ def _update_thread_notes_from_user_msg(session: ReadingSession, text: str) -> No
 def _try_extract_panorama(session: ReadingSession, assistant_text: str) -> None:
     if session.current_step != 7 or session.sub_round != 2:
         return
-    # Lightweight heuristic capture of panorama draft from Step 7 Round 2 markdown
-    rev = re.search(r"###\s*本次精读能力复盘\s*\n(.*?)(?=\n###|\Z)", assistant_text, re.DOTALL)
+    # Normalize glued headings before regex matching
+    norm = re.sub(r"([^\n#`])(#{2,4}\s+)", r"\1\n\n\2", assistant_text or "")
+    rev = re.search(r"###\s*本次精读能力复盘\s*\n(.*?)(?=\n###|\Z)", norm, re.DOTALL)
     if rev:
-        session.panorama.capability_review = rev.group(1).strip()[:1200]
-    # Look for a markdown table row after 稳健部分 | 不稳健部分 | 结论强度
+        session.panorama.capability_review = rev.group(1).strip()[:1600]
+    # Capture ALL consecutive markdown table rows after 稳健 | 不稳健 | 结论强度
     tbl = re.search(
-        r"\|[^\n]*稳健[^\n]*\|[^\n]*不稳健[^\n]*\|[^\n]*结论强度[^\n]*\|\s*\n\|[-:\s|]+\|\s*\n\|([^\n]+)\|",
-        assistant_text,
+        r"\|[^\n]*稳健[^\n]*\|[^\n]*不稳健[^\n]*\|[^\n]*结论强度[^\n]*\|\s*\n\|[-:\s|]+\|\s*\n((?:\|[^\n]+\|\s*(?:\n|$))+)",
+        norm,
     )
     if tbl:
-        cols = [c.strip() for c in tbl.group(1).split("|")]
-        if len(cols) >= 3:
-            session.panorama.robust_parts = cols[0][:800]
-            session.panorama.fragile_parts = cols[1][:800]
-            session.panorama.conclusion_strength = cols[2][:800]
+        robust_items: List[str] = []
+        fragile_items: List[str] = []
+        strength_items: List[str] = []
+        for raw_row in tbl.group(1).splitlines():
+            row = raw_row.strip()
+            if not (row.startswith("|") and row.endswith("|")):
+                continue
+            cols = [c.strip() for c in row.strip("|").split("|")]
+            if len(cols) >= 3:
+                if cols[0]:
+                    robust_items.append(cols[0])
+                if cols[1]:
+                    fragile_items.append(cols[1])
+                if cols[2]:
+                    strength_items.append(cols[2])
+        if robust_items:
+            session.panorama.robust_parts = "；".join(robust_items)[:1600]
+        if fragile_items:
+            session.panorama.fragile_parts = "；".join(fragile_items)[:1600]
+        if strength_items:
+            session.panorama.conclusion_strength = "；".join(strength_items)[:1600]
 
 
 def compute_next_action_hint(

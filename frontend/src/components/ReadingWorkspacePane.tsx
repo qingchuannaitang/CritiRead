@@ -39,6 +39,7 @@ interface ReadingWorkspacePaneProps {
   session: ReadingSession | null;
   mode: WorkspaceMode;
   currentStep: number;
+  currentPage: number;
   spoilerLocked: boolean;
   hasConfiguredModel: boolean;
   streaming: boolean;
@@ -55,6 +56,7 @@ interface ReadingWorkspacePaneProps {
   onStopStream: () => void;
   onResetSession: () => void;
   onOpenModelSettings: () => void;
+  onOpenCalibrator: () => void;
   onOpenExportModal: () => void;
   onJumpToTarget: (
     target:
@@ -74,6 +76,7 @@ export function ReadingWorkspacePane({
   session,
   mode,
   currentStep,
+  currentPage,
   spoilerLocked,
   hasConfiguredModel,
   streaming,
@@ -90,6 +93,7 @@ export function ReadingWorkspacePane({
   onStopStream,
   onResetSession,
   onOpenModelSettings,
+  onOpenCalibrator,
   onOpenExportModal,
   onJumpToTarget,
   onJumpToPage,
@@ -215,10 +219,29 @@ export function ReadingWorkspacePane({
 
           <div className="flex items-center gap-1.5">
             {spoilerLocked ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3DF] px-2.5 py-0.5 text-[11px] font-medium text-[#8A5300]">
-                <Lock className="h-3 w-3" />
-                Discussion 物理锁定
-              </span>
+              paper &&
+              !(
+                paper.sections.discussion_conclusion.detected &&
+                paper.sections.discussion_conclusion.start_page !== null
+              ) ? (
+                <button
+                  type="button"
+                  onClick={onOpenCalibrator}
+                  title="未自动识别到讨论区起止页码，点击手动校准以开启物理防剧透遮罩"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#FEF3DF] px-2.5 py-0.5 text-[11px] font-medium text-[#8A5300] transition-colors hover:bg-[#FDE6BE]"
+                >
+                  <AlertCircle className="h-3 w-3" />
+                  未识别讨论页 · 点击校准
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#FEF3DF] px-2.5 py-0.5 text-[11px] font-medium text-[#8A5300]">
+                  <Lock className="h-3 w-3" />
+                  Discussion 物理锁定
+                  {paper?.sections.discussion_conclusion.start_page
+                    ? ` (p.${paper.sections.discussion_conclusion.start_page} 起)`
+                    : ""}
+                </span>
+              )
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#E7F5EC] px-2.5 py-0.5 text-[11px] font-medium text-[#1E6E3E]">
                 <Unlock className="h-3 w-3" />
@@ -637,17 +660,37 @@ export function ReadingWorkspacePane({
           </div>
         )}
 
-        {/* Step 5 Multimodal Figure Attachment Bar */}
-        {paper &&
-          mode === "coach" &&
-          currentStep === 5 &&
-          safeFigurePages.length > 0 && (
+        {/* Step 5 Multimodal Figure Attachment Bar (always available with manual page picker fallback) */}
+        {paper && mode === "coach" && currentStep === 5 && (() => {
+          const disc = paper.sections.discussion_conclusion;
+          const discStart = disc.detected ? disc.start_page : null;
+          const discEnd = discStart !== null ? (disc.end_page ?? paper.total_pages) : null;
+          const isSafePage = (p: number) =>
+            !(spoilerLocked && discStart !== null && discEnd !== null && p >= discStart && p <= discEnd);
+          const allSafePages = Array.from(
+            { length: paper.total_pages },
+            (_, i) => i + 1
+          ).filter(isSafePage);
+          const displayedPages = Array.from(
+            new Set([...safeFigurePages, ...attachedFigures])
+          ).sort((a, b) => a - b);
+          const canQuickAttachCurrent =
+            currentPage >= 1 &&
+            currentPage <= paper.total_pages &&
+            isSafePage(currentPage) &&
+            !attachedFigures.includes(currentPage) &&
+            attachedFigures.length < 3;
+
+          return (
             <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#F4F6F9] px-3 py-2">
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5F6368]">
                 <Images className="h-3.5 w-3.5" />
-                附带图表页读图（选 1–3 页）：
+                {safeFigurePages.length > 0
+                  ? "附带图表页读图（选 1–3 页）："
+                  : "手动附带页码读图（最多 3 页）："}
               </span>
-              {safeFigurePages.map((pNum) => {
+
+              {displayedPages.map((pNum) => {
                 const selected = attachedFigures.includes(pNum);
                 return (
                   <div
@@ -676,31 +719,66 @@ export function ReadingWorkspacePane({
                   </div>
                 );
               })}
+
+              {canQuickAttachCurrent && (
+                <button
+                  type="button"
+                  onClick={() => toggleFigureAttach(currentPage)}
+                  className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#1F1F1F] shadow-[0_1px_2px_rgba(31,31,31,0.04)] hover:bg-[#E8EEF6]"
+                >
+                  + 当前页 (p.{currentPage})
+                </button>
+              )}
+
+              {attachedFigures.length < 3 && allSafePages.length > 0 && (
+                <select
+                  aria-label="手动选择附带页码"
+                  value=""
+                  onChange={(e) => {
+                    const p = Number(e.target.value);
+                    if (Number.isFinite(p) && p >= 1 && !attachedFigures.includes(p)) {
+                      toggleFigureAttach(p);
+                    }
+                  }}
+                  className="rounded-full bg-white px-2.5 py-0.5 text-[11px] text-[#5F6368] focus:outline-none"
+                >
+                  <option value="">+ 自选页码</option>
+                  {allSafePages
+                    .filter((p) => !attachedFigures.includes(p))
+                    .map((p) => (
+                      <option key={p} value={p}>
+                        第 {p} 页
+                      </option>
+                    ))}
+                </select>
+              )}
             </div>
-          )}
+          );
+        })()}
 
         {/* Contextual Action Pills (Start / Round 2 / Next Step / Direct Stage 2) */}
         {paper && (
           <div className="flex flex-wrap items-center gap-1.5">
             {mode === "coach" ? (
               <>
-                {currentStepMessageCount === 0 && (
-                  <button
-                    type="button"
-                    disabled={streaming}
-                    onClick={() => {
-                      if (!hasConfiguredModel) {
-                        onOpenModelSettings();
-                        return;
-                      }
-                      onStartStep();
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#E8EEF6] px-3 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#DCE5F2] disabled:opacity-50"
-                  >
-                    <Play className="h-3 w-3 text-[#5F6368]" />
-                    开始本步提问
-                  </button>
-                )}
+                {currentStepMessageCount === 0 &&
+                  !streaming &&
+                  visibleMessages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!hasConfiguredModel) {
+                          onOpenModelSettings();
+                          return;
+                        }
+                        onStartStep();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#E8EEF6] px-3 py-1 text-[11px] font-medium text-[#1F1F1F] hover:bg-[#DCE5F2]"
+                    >
+                      <Play className="h-3 w-3 text-[#5F6368]" />
+                      开始本步提问
+                    </button>
+                  )}
 
                 {activeDef.maxSubRounds === 2 && subRound === 1 && (
                   <button

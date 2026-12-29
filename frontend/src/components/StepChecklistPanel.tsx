@@ -102,7 +102,7 @@ export function StepChecklistPanel({
       </button>
 
       {expanded && (
-        <div className="mt-3 space-y-2">
+        <div className="mt-3 max-h-[36vh] space-y-2 overflow-y-auto pr-1">
           {stepItems.map((item) => (
             <div
               key={item.id}

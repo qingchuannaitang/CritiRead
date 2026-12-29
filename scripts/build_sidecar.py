@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Cross-platform PyInstaller Sidecar builder for CritiRead (macOS / Windows / Linux).
+"""Cross-platform PyInstaller --onedir Sidecar builder for CritiRead (macOS / Windows / Linux).
 
-Outputs the standalone FastAPI backend executable to:
-  src-tauri/binaries/critiread-backend-<target-triple>[.exe]
-and runs an isolated ephemeral-port /api/health smoke test before returning.
+Builds an unpacked PyInstaller --onedir runtime (zero decompression overhead on daily launch!),
+runs an isolated ephemeral-port /api/health smoke test, and packs the directory into an
+uncompressed POSIX tar archive at:
+  src-tauri/resources/sidecar-runtime.tar
+which the Rust Tauri shell extracts ONCE per version into app_data_dir/sidecar-runtime/.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.request
@@ -25,8 +28,10 @@ from typing import List, Optional
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 BACKEND_DIR = ROOT_DIR / "backend"
-BINARIES_DIR = ROOT_DIR / "src-tauri" / "binaries"
 BUILD_DIR = BACKEND_DIR / "build"
+ONEDIR_DIST_DIR = BUILD_DIR / "onedir-dist"
+RESOURCES_DIR = ROOT_DIR / "src-tauri" / "resources"
+OUTPUT_TAR_PATH = RESOURCES_DIR / "sidecar-runtime.tar"
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -72,11 +77,10 @@ def detect_target_triple(rustc_bin: str = "rustc") -> str:
 
 
 def sidecar_binary_name(target_triple: str) -> str:
-    """Return expected Tauri externalBin filename for a given Rust target triple."""
-    base = f"critiread-backend-{target_triple}"
+    """Return executable filename inside the --onedir runtime folder."""
     if "windows" in target_triple.lower():
-        return f"{base}.exe"
-    return base
+        return "critiread-backend.exe"
+    return "critiread-backend"
 
 
 def resolve_python_executable(explicit_python: Optional[str] = None) -> Path:
@@ -120,22 +124,22 @@ def ensure_pyinstaller(python_exe: Path) -> None:
 
 def build_pyinstaller_command(
     python_exe: Path,
-    target_triple: str,
-    dist_dir: Path = BINARIES_DIR,
+    target_triple: str = "",
+    dist_dir: Path = ONEDIR_DIST_DIR,
     work_dir: Path = BUILD_DIR / "pyinstaller-work",
     spec_dir: Path = BUILD_DIR,
 ) -> List[str]:
-    """Assemble deterministic cross-platform PyInstaller --onefile CLI arguments."""
-    output_base = f"critiread-backend-{target_triple}"
+    """Assemble deterministic cross-platform PyInstaller --onedir CLI arguments."""
+    _ = target_triple  # kept for call-site compatibility
     return [
         str(python_exe),
         "-m",
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onefile",
+        "--onedir",
         "--name",
-        output_base,
+        "critiread-backend",
         "--distpath",
         str(dist_dir),
         "--workpath",
@@ -170,6 +174,26 @@ def build_pyinstaller_command(
         "_sqlite3",
         str(BACKEND_DIR / "sidecar_entry.py"),
     ]
+
+
+def pack_onedir_tar(onedir_root: Path, output_tar: Path) -> Path:
+    """Pack --onedir directory contents into an uncompressed POSIX tar preserving symlinks & modes."""
+    if not onedir_root.is_dir():
+        raise FileNotFoundError(f"PyInstaller --onedir folder not found: {onedir_root}")
+    output_tar.parent.mkdir(parents=True, exist_ok=True)
+    tmp_tar = output_tar.parent / f".tmp-{os.getpid()}-{output_tar.name}"
+    try:
+        with tarfile.open(tmp_tar, "w", format=tarfile.PAX_FORMAT) as tf:
+            for item in sorted(onedir_root.iterdir(), key=lambda p: p.name):
+                tf.add(item, arcname=item.name, recursive=True)
+        os.replace(str(tmp_tar), str(output_tar))
+    finally:
+        if tmp_tar.exists():
+            try:
+                tmp_tar.unlink()
+            except OSError:
+                pass
+    return output_tar
 
 
 def _find_free_port() -> int:
@@ -207,8 +231,8 @@ def _terminate_process_tree(proc: subprocess.Popen) -> None:
         proc.wait(timeout=5)
 
 
-def run_smoke_test(binary_path: Path, timeout_seconds: float = 60.0) -> None:
-    """Start built Sidecar in an isolated temp dir on an ephemeral port and check /api/health."""
+def run_smoke_test(binary_path: Path, timeout_seconds: float = 60.0) -> float:
+    """Start built --onedir Sidecar in an isolated temp dir on an ephemeral port and check /api/health."""
     port = _find_free_port()
     health_url = f"http://127.0.0.1:{port}/api/health"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -238,7 +262,7 @@ def run_smoke_test(binary_path: Path, timeout_seconds: float = 60.0) -> None:
         else:
             popen_kwargs["start_new_session"] = True
 
-        print(f"[CritiRead] Running Sidecar smoke test on 127.0.0.1:{port}...")
+        print(f"[CritiRead] Running --onedir Sidecar smoke test on 127.0.0.1:{port}...")
         t0 = time.monotonic()
         proc = subprocess.Popen(
             [
@@ -256,6 +280,7 @@ def run_smoke_test(binary_path: Path, timeout_seconds: float = 60.0) -> None:
         )
 
         healthy = False
+        elapsed = 0.0
         last_err: Optional[str] = None
         try:
             deadline = time.monotonic() + timeout_seconds
@@ -266,7 +291,7 @@ def run_smoke_test(binary_path: Path, timeout_seconds: float = 60.0) -> None:
                         f"Sidecar exited prematurely (rc={proc.returncode}): {out[:1000]}"
                     )
                 try:
-                    with opener.open(health_url, timeout=1.5) as resp:
+                    with opener.open(health_url, timeout=1.0) as resp:
                         if resp.status == 200:
                             body = resp.read().decode("utf-8", errors="replace")
                             parsed = json.loads(body)
@@ -281,7 +306,7 @@ def run_smoke_test(binary_path: Path, timeout_seconds: float = 60.0) -> None:
                             last_err = f"Unexpected payload: {body}"
                 except Exception as exc:
                     last_err = str(exc)
-                time.sleep(0.25)
+                time.sleep(0.1)
 
             if not healthy:
                 raise RuntimeError(
@@ -297,10 +322,11 @@ def run_smoke_test(binary_path: Path, timeout_seconds: float = 60.0) -> None:
                     proc.stdout.close()
                 except OSError:
                     pass
+    return elapsed
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Build CritiRead standalone Sidecar binary")
+    parser = argparse.ArgumentParser(description="Build CritiRead --onedir Sidecar runtime tar")
     parser.add_argument("--python", default="", help="Override Python executable for PyInstaller")
     parser.add_argument("--target", default="", help="Override Rust target triple")
     parser.add_argument("--skip-smoke", action="store_true", help="Skip /api/health smoke test")
@@ -308,24 +334,29 @@ def main(argv: Optional[List[str]] = None) -> int:
         "--smoke-timeout",
         type=float,
         default=60.0,
-        help="Smoke test cold-start timeout in seconds (default: 60)",
+        help="Smoke test timeout in seconds (default: 60)",
     )
     args = parser.parse_args(argv)
 
     target_triple = args.target.strip() or detect_target_triple()
     python_exe = resolve_python_executable(args.python.strip() or None)
-    output_filename = sidecar_binary_name(target_triple)
-    output_bin = BINARIES_DIR / output_filename
+    exe_name = sidecar_binary_name(target_triple)
+    onedir_root = ONEDIR_DIST_DIR / "critiread-backend"
+    output_bin = onedir_root / exe_name
 
-    BINARIES_DIR.mkdir(parents=True, exist_ok=True)
+    ONEDIR_DIST_DIR.mkdir(parents=True, exist_ok=True)
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    RESOURCES_DIR.mkdir(parents=True, exist_ok=True)
 
     ensure_pyinstaller(python_exe)
 
     print("============================================================")
-    print(f"  Building CritiRead Sidecar: {output_filename}")
+    print(f"  Building CritiRead --onedir Sidecar ({target_triple})")
     print(f"  Python: {python_exe}")
     print("============================================================")
+
+    if onedir_root.exists():
+        shutil.rmtree(onedir_root, ignore_errors=True)
 
     cmd = build_pyinstaller_command(python_exe=python_exe, target_triple=target_triple)
     subprocess.run(cmd, cwd=str(ROOT_DIR), check=True)
@@ -339,12 +370,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         except OSError:
             pass
 
-    size_mb = output_bin.stat().st_size / (1024 * 1024)
-    print(f"[CritiRead] Sidecar binary generated: {output_bin} ({size_mb:.1f} MB)")
-
     if not args.skip_smoke:
         run_smoke_test(output_bin, timeout_seconds=args.smoke_timeout)
 
+    print(f"[CritiRead] Packing --onedir runtime into {OUTPUT_TAR_PATH}...")
+    pack_onedir_tar(onedir_root, OUTPUT_TAR_PATH)
+    tar_mb = OUTPUT_TAR_PATH.stat().st_size / (1024 * 1024)
+    print(f"[CritiRead] Sidecar runtime archive ready: {OUTPUT_TAR_PATH} ({tar_mb:.1f} MB)")
     return 0
 
 

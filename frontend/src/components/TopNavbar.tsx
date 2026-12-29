@@ -138,12 +138,12 @@ export function TopNavbar({
         </button>
 
         {/* Current paper pill & local switcher */}
-        <div className="relative min-w-0">
+        <div className="relative min-w-0 shrink">
           {currentPaper ? (
             <button
               type="button"
               onClick={() => setPaperMenuOpen((prev) => !prev)}
-              className="flex max-w-[230px] items-center gap-1.5 rounded-full bg-white/90 px-3 py-1.5 text-xs text-[#1F1F1F] shadow-[0_1px_2px_rgba(31,31,31,0.05)] transition-colors hover:bg-white sm:max-w-[320px]"
+              className="flex max-w-[160px] items-center gap-1.5 rounded-full bg-white/90 px-3 py-1.5 text-xs text-[#1F1F1F] shadow-[0_1px_2px_rgba(31,31,31,0.05)] transition-colors hover:bg-white md:max-w-[220px] xl:max-w-[320px]"
               title={currentPaper.filename}
             >
               <FileText className="h-3.5 w-3.5 shrink-0 text-[#5F6368]" />

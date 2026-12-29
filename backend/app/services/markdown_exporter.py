@@ -39,8 +39,25 @@ _ZOTERO_PREFIX_RE = re.compile(r"^(.+?)\s*[-–—]\s*(?:19[89]\d|20[0-3]\d)\s*[
 _ILLEGAL_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _ILLEGAL_SUBFOLDER_RE = re.compile(r'[<>:"|?*\x00-\x1f]+')
 _AFFILIATION_NOISE_RE = re.compile(
-    r"(?:university|hospital|institute|department|college|school|laboratory|center|centre|@|http|doi:|received|accepted|published|correspondence)",
+    r"(?:university|hospital|institute|department|college|school|laboratory|center|centre|"
+    r"academy|faculty|medical|science|@|http|doi:|received|accepted|published|correspondence|"
+    r"大学|学院|医院|研究所|实验室|研究中心|科室|中国|德国|美国|英国|邮政编码|关键词|摘要|"
+    r"收稿|修改稿|接受|在线发表|通讯作者|通信作者|基金|\b\d{5,6}\b|\bchina\b|\bgermany\b|\busa\b|\buk\b)",
     re.IGNORECASE,
+)
+_THINK_BLOCK_RE = re.compile(r"(?s)<think>.*?</think>")
+_GLUED_HEADING_RE = re.compile(
+    r"([^\n#`])(#{2,4}\s+(?:客观事实核对|概念校准|判断挑战|本次精读能力复盘|阶段[一二三]|Step\s*\d|三栏全景|稳健|核心|方法|对照|替代|终局|[\u4e00-\u9fff]))"
+)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_CHINESE_HEADING_RE = re.compile(r"(?m)^(#{1,4}\s*.*[\u4e00-\u9fff].*)$")
+_PANORAMA_TABLE_RE = re.compile(
+    r"\|[^\n]*稳健[^\n]*\|[^\n]*不稳健[^\n]*\|[^\n]*结论强度[^\n]*\|\s*\n\|[-:\s|]+\|\s*\n((?:\|[^\n]+\|\s*(?:\n|$))+)"
+)
+_SINGLE_AUTHOR_RE = re.compile(
+    r"^(?:[\u4e00-\u9fff]{2,4}\s*[（(][A-Za-z][A-Za-z\s.\-]{1,40}[)）]|"
+    r"[A-Z][a-z]+(?:\s+[A-Z]\.?)?\s+[A-Z][a-z]+)"
+    r"(?:\s*[a-zA-Z0-9,\s*†‡§]+)?$"
 )
 
 
@@ -619,6 +636,48 @@ def _extract_year(paper: PaperDetail) -> str:
     return ""
 
 
+def _strip_inline_markdown(value: str) -> str:
+    s = re.sub(r"\*\*(.*?)\*\*", r"\1", value or "")
+    s = re.sub(r"\*(.*?)\*", r"\1", s)
+    s = s.replace("`", "")
+    s = re.sub(r"^\s*[#>]+\s*", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def sanitize_assistant_markdown_for_export(text: str) -> str:
+    """Clean leaked proxy thinking preambles and fix glued Markdown headings."""
+    cleaned = _THINK_BLOCK_RE.sub("", text or "").strip()
+    cleaned = _GLUED_HEADING_RE.sub(r"\1\n\n\2", cleaned)
+
+    m_heading = _CHINESE_HEADING_RE.search(cleaned)
+    if m_heading and m_heading.start() > 0:
+        prefix = cleaned[: m_heading.start()].strip()
+        # Strip pure-English reasoning trace emitted before first structured Chinese heading
+        if prefix and not _CJK_RE.search(prefix):
+            cleaned = cleaned[m_heading.start() :].strip()
+
+    return cleaned
+
+
+def _extract_panorama_rows_from_session(session: ReadingSession) -> List[Tuple[str, str, str]]:
+    for m in reversed(session.messages):
+        if m.mode == "coach" and m.step == 7 and m.role == "assistant" and m.content.strip():
+            norm = sanitize_assistant_markdown_for_export(m.content)
+            tbl = _PANORAMA_TABLE_RE.search(norm)
+            if tbl:
+                rows: List[Tuple[str, str, str]] = []
+                for raw_row in tbl.group(1).splitlines():
+                    row = raw_row.strip()
+                    if not (row.startswith("|") and row.endswith("|")):
+                        continue
+                    cols = [c.strip() for c in row.strip("|").split("|")]
+                    if len(cols) >= 3 and any(cols[:3]):
+                        rows.append((cols[0], cols[1], cols[2]))
+                if rows:
+                    return rows
+    return []
+
+
 def _extract_authors(paper: PaperDetail) -> str:
     stem = Path(paper.filename or "").stem
     m_zotero = _ZOTERO_PREFIX_RE.match(stem)
@@ -637,9 +696,14 @@ def _extract_authors(paper: PaperDetail) -> str:
             continue
         if _AFFILIATION_NOISE_RE.search(ln):
             continue
+        if _SINGLE_AUTHOR_RE.match(ln):
+            cleaned_author = re.sub(r"(?:\s*[a-z](?:,[a-z])*)?(?:,\s*\*)?\s*[*†‡§]*$", "", ln).strip()
+            if cleaned_author:
+                return cleaned_author[:120]
         # Heuristic: comma-separated or "and"/Chinese "、" author list
         if "," in ln or " and " in ln.lower() or "、" in ln or "等" in ln:
-            return ln[:120]
+            if not re.search(r"\d{4,}", ln):
+                return ln[:120]
     return "未提取"
 
 
@@ -682,11 +746,17 @@ def _step_messages(session: ReadingSession, step: int) -> Tuple[List[str], List[
     return users, assistants
 
 
-def _clip_note(text: str, max_len: int = 1200) -> str:
+def _clip_note(text: str, max_len: int = 2400) -> str:
     cleaned = (text or "").strip()
     if len(cleaned) <= max_len:
         return cleaned
-    return cleaned[:max_len].rstrip() + "…"
+    window = cleaned[:max_len]
+    # Prefer cutting cleanly at a sentence or paragraph boundary rather than mid-word
+    for sep in ("\n\n", "。", "\n", ". "):
+        pos = window.rfind(sep)
+        if pos >= int(max_len * 0.65):
+            return window[: pos + len(sep)].rstrip() + "…"
+    return window.rstrip() + "…"
 
 
 def _format_step_body(
@@ -698,12 +768,13 @@ def _format_step_body(
     users, assistants = _step_messages(session, step)
     lines: List[str] = []
     if thread_note.strip():
-        lines.append(f"- **读者核心记录**：{thread_note.strip()}")
+        lines.append(f"- **读者核心记录**：{_clip_note(thread_note.strip(), 2400)}")
     elif users:
-        lines.append(f"- **读者核心记录**：{_clip_note(users[-1], 600)}")
+        lines.append(f"- **读者核心记录**：{_clip_note(users[-1], 2400)}")
 
     if assistants:
-        lines.append(f"- **教练校准要点**：\n\n{_clip_note(assistants[-1], 1100)}")
+        cleaned_coach = sanitize_assistant_markdown_for_export(assistants[-1])
+        lines.append(f"- **教练校准要点**：\n\n{_clip_note(cleaned_coach, 2400)}")
 
     if not lines:
         return f"> {empty_placeholder}"
@@ -712,19 +783,19 @@ def _format_step_body(
 
 def _derive_study_design(session: ReadingSession) -> str:
     if session.thread_notes.step1_design_mix.strip():
-        return _clip_note(session.thread_notes.step1_design_mix.strip(), 120)
+        return _clip_note(_strip_inline_markdown(session.thread_notes.step1_design_mix.strip()), 120)
     users, _ = _step_messages(session, 1)
     if users:
-        return _clip_note(re.sub(r"\s+", " ", users[-1]), 120)
+        return _clip_note(_strip_inline_markdown(re.sub(r"\s+", " ", users[-1])), 120)
     return "待补充（Step 1）"
 
 
 def _derive_evidence_level(session: ReadingSession) -> str:
     if session.panorama.conclusion_strength.strip():
-        return _clip_note(session.panorama.conclusion_strength.strip(), 80)
+        return _clip_note(_strip_inline_markdown(session.panorama.conclusion_strength.strip()), 80)
     if session.final_verdict.strip():
-        first_clause = re.split(r"[。；;!！\n]", session.final_verdict.strip())[0]
-        return _clip_note(first_clause or session.final_verdict.strip(), 80)
+        first_clause = re.split(r"[。；;!！\n]", _strip_inline_markdown(session.final_verdict.strip()))[0]
+        return _clip_note(first_clause or _strip_inline_markdown(session.final_verdict.strip()), 80)
     return "待评定"
 
 
@@ -748,7 +819,7 @@ def build_yaml_frontmatter(
     year = _extract_year(paper)
     study_design = _derive_study_design(session)
     evidence_level = _derive_evidence_level(session)
-    verdict = session.final_verdict.strip() or "待填写一句话最终裁决"
+    verdict = _strip_inline_markdown(session.final_verdict.strip()) or "待填写一句话最终裁决"
     progress = _compute_progress_label(session)
 
     lines = [
@@ -860,10 +931,21 @@ def _build_template_body(paper: PaperDetail, session: ReadingSession) -> str:
     )
     _, s4_assistants = _step_messages(session, 4)
     step4_coach = (
-        f"\n\n- **教练方法学核对要点**：\n\n{_clip_note(s4_assistants[-1], 900)}"
+        f"\n\n- **教练方法学核对要点**：\n\n{_clip_note(sanitize_assistant_markdown_for_export(s4_assistants[-1]), 2200)}"
         if s4_assistants
         else ""
     )
+
+    panorama_rows = _extract_panorama_rows_from_session(session)
+    if panorama_rows:
+        panorama_table_rows = "\n".join(
+            f"| {_escape_table_cell(r)} | {_escape_table_cell(f)} | {_escape_table_cell(s)} |"
+            for r, f, s in panorama_rows
+        )
+    else:
+        panorama_table_rows = (
+            f"| {_escape_table_cell(robust)} | {_escape_table_cell(fragile)} | {_escape_table_cell(strength)} |"
+        )
 
     step7_list = _format_step7_checklist(session.checklist, paper)
     step7_notes = (
@@ -882,7 +964,7 @@ def _build_template_body(paper: PaperDetail, session: ReadingSession) -> str:
 
 | 稳健部分（Robust） | 不稳健部分（Fragile） | 结论强度（Conclusion Strength） |
 | --- | --- | --- |
-| {_escape_table_cell(robust)} | {_escape_table_cell(fragile)} | {_escape_table_cell(strength)} |{capability_block}
+{panorama_table_rows}{capability_block}
 
 ---
 

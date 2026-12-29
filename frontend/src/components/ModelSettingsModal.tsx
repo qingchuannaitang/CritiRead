@@ -399,7 +399,12 @@ export function ModelSettingsModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1F1F1F]/22 p-4 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="CritiRead 设置"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#1F1F1F]/22 p-4 backdrop-blur-xs"
+    >
       <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-white shadow-[0_18px_56px_rgba(31,31,31,0.14)] ring-1 ring-black/[0.05]">
         {/* Header: Row 1 pinned title + close (×), Row 2 clean 3-tab bar */}
         <div className="shrink-0 border-b border-black/[0.05] px-6 py-4">

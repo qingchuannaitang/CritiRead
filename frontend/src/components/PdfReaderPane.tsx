@@ -218,10 +218,13 @@ export default function PdfReaderPane({
   const [pageDims, setPageDims] = useState<Record<number, PageDim>>({});
   const [viewMode, setViewMode] = useState<PdfViewMode>("continuous");
   const [scale, setScale] = useState<number>(1.15);
+  const [fitWidthMode, setFitWidthMode] = useState<boolean>(false);
   const [pageInput, setPageInput] = useState<string>("1");
   const [loadingPdf, setLoadingPdf] = useState<boolean>(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState<boolean>(false);
+  const [dropNotice, setDropNotice] = useState<string | null>(null);
+  const dragDepthRef = useRef<number>(0);
   const [nearPages, setNearPages] = useState<Set<number>>(() => new Set([1, 2, 3]));
 
   // Temporary escape hatch state for Discussion mask
@@ -643,23 +646,79 @@ export default function PdfReaderPane({
     setPageInput(String(clamped));
   };
 
-  const handleFitWidth = () => {
+  const computeFittedScale = useCallback(() => {
     const container = scrollContainerRef.current;
-    if (!container) return;
+    if (!container) return null;
     const dim = pageDims[currentPage] ?? baseDim;
-    if (!dim || dim.width <= 0) return;
+    if (!dim || dim.width <= 0) return null;
     const availableWidth = Math.max(240, container.clientWidth - 40);
     const rawScale = availableWidth / dim.width;
-    const fitted = Math.min(2.4, Math.max(0.6, Number(rawScale.toFixed(2))));
-    setScale(fitted);
+    return Math.min(2.4, Math.max(0.6, Number(rawScale.toFixed(2))));
+  }, [pageDims, currentPage, baseDim]);
+
+  const handleFitWidth = () => {
+    setFitWidthMode(true);
+    const fitted = computeFittedScale();
+    if (fitted !== null) {
+      setScale(fitted);
+    }
+  };
+
+  // Auto re-fit PDF width when sidebar toggles or splitter resizes while fitWidthMode is active
+  useEffect(() => {
+    if (!fitWidthMode || !paper) return;
+    const container = scrollContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const fitted = computeFittedScale();
+      if (fitted !== null) {
+        setScale((prev) => (Math.abs(prev - fitted) >= 0.02 ? fitted : prev));
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [fitWidthMode, paper, computeFittedScale]);
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dragActive) {
+      setDragActive(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setDragActive(false);
+    }
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
     setDragActive(false);
     const file = e.dataTransfer.files?.[0];
-    if (file && file.name.toLowerCase().endsWith(".pdf")) {
+    if (!file) return;
+    if (
+      file.type === "application/pdf" ||
+      file.name.toLowerCase().endsWith(".pdf")
+    ) {
+      setDropNotice(null);
       onUploadFile(file);
+    } else {
+      setDropNotice("仅支持导入 .pdf 格式的科研文献文件");
+      window.setTimeout(() => setDropNotice(null), 3500);
     }
   };
 
@@ -733,19 +792,21 @@ export default function PdfReaderPane({
     </div>
   );
 
-  // Empty state before any PDF is loaded
+  // Empty state before any PDF is loaded (entire pane accepts drag & drop)
   if (!paper) {
     return (
-      <section className="flex h-full flex-col items-center justify-center bg-white p-6">
+      <section
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className="flex h-full flex-col items-center justify-center bg-white p-6"
+      >
         <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragActive(true);
-          }}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={handleDrop}
-          className={`w-full max-w-md rounded-3xl p-8 text-center transition-colors ${
-            dragActive ? "bg-[#E8EEF6]/70" : "bg-[#F4F6F9]"
+          className={`w-full max-w-md rounded-3xl p-8 text-center transition-all ${
+            dragActive
+              ? "bg-[#E8EEF6]/80 ring-2 ring-dashed ring-[#8FA8C8]"
+              : "bg-[#F4F6F9]"
           }`}
         >
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-[#1F1F1F] shadow-[0_1px_3px_rgba(31,31,31,0.06)]">
@@ -783,8 +844,13 @@ export default function PdfReaderPane({
             {uploading ? "正在解析 PDF..." : "选择本地 PDF 文件"}
           </button>
           <p className="mt-2.5 text-[11px] text-[#80868B]">
-            或直接将 PDF 文件拖拽到此区域
+            {dragActive ? "松开鼠标即可导入此 PDF" : "或直接将 PDF 文件拖拽到此区域"}
           </p>
+          {dropNotice && (
+            <p className="mt-2 text-xs font-medium text-[#A62936]">
+              {dropNotice}
+            </p>
+          )}
         </div>
 
         {papers.length > 0 && (
@@ -826,7 +892,31 @@ export default function PdfReaderPane({
   );
 
   return (
-    <section className="flex h-full flex-col bg-white">
+    <section
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative flex h-full flex-col bg-white"
+    >
+      {dragActive && (
+        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-[#8FA8C8] bg-white/88 backdrop-blur-xs">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E8EEF6] text-[#1F1F1F]">
+            <FileUp className="h-5 w-5" />
+          </div>
+          <p className="mt-3 text-sm font-semibold text-[#1F1F1F]">
+            松开鼠标即可导入新的 PDF 文献
+          </p>
+          <p className="mt-1 text-xs text-[#5F6368]">
+            本地解析章节与图表页，不上传第三方服务器
+          </p>
+        </div>
+      )}
+      {dropNotice && (
+        <div className="absolute bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-full bg-[#FCECEE] px-4 py-1.5 text-xs font-medium text-[#A62936] shadow-sm">
+          {dropNotice}
+        </div>
+      )}
       {/* Compact Single-Layer Airy Toolbar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-black/[0.05] bg-white px-3 py-2">
         {/* Left cluster: pagination + zoom + view mode toggle */}
@@ -855,7 +945,7 @@ export default function PdfReaderPane({
                 }
               }}
               aria-label="当前页码"
-              className="w-8 bg-transparent text-center font-mono text-xs font-medium text-[#1F1F1F] focus:outline-none"
+              className="w-8 bg-transparent text-center font-mono text-xs font-medium text-[#1F1F1F] focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
             <span className="font-mono text-[11px] text-[#80868B]">
               / {totalPages}
@@ -879,9 +969,10 @@ export default function PdfReaderPane({
           <button
             type="button"
             disabled={scale <= 0.6}
-            onClick={() =>
-              setScale((prev) => Math.max(0.6, Number((prev - 0.15).toFixed(2))))
-            }
+            onClick={() => {
+              setFitWidthMode(false);
+              setScale((prev) => Math.max(0.6, Number((prev - 0.15).toFixed(2))));
+            }}
             title="缩小"
             className="rounded-full p-1.5 text-[#5F6368] transition-colors hover:bg-black/[0.045] hover:text-[#1F1F1F] disabled:opacity-35"
           >
@@ -889,7 +980,10 @@ export default function PdfReaderPane({
           </button>
           <button
             type="button"
-            onClick={() => setScale(1.15)}
+            onClick={() => {
+              setFitWidthMode(false);
+              setScale(1.15);
+            }}
             title="重置默认缩放"
             className="rounded-full px-1.5 py-0.5 font-mono text-[11px] text-[#5F6368] transition-colors hover:bg-black/[0.045] hover:text-[#1F1F1F]"
           >
@@ -898,9 +992,10 @@ export default function PdfReaderPane({
           <button
             type="button"
             disabled={scale >= 2.4}
-            onClick={() =>
-              setScale((prev) => Math.min(2.4, Number((prev + 0.15).toFixed(2))))
-            }
+            onClick={() => {
+              setFitWidthMode(false);
+              setScale((prev) => Math.min(2.4, Number((prev + 0.15).toFixed(2))));
+            }}
             title="放大"
             className="rounded-full p-1.5 text-[#5F6368] transition-colors hover:bg-black/[0.045] hover:text-[#1F1F1F] disabled:opacity-35"
           >
@@ -909,8 +1004,12 @@ export default function PdfReaderPane({
           <button
             type="button"
             onClick={handleFitWidth}
-            title="适应左栏当前宽度"
-            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-[#5F6368] transition-colors hover:bg-black/[0.045] hover:text-[#1F1F1F]"
+            title="适应左栏当前宽度（展开/收起侧边栏自动跟随）"
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] transition-colors ${
+              fitWidthMode
+                ? "bg-[#E8EEF6] font-medium text-[#1F1F1F]"
+                : "text-[#5F6368] hover:bg-black/[0.045] hover:text-[#1F1F1F]"
+            }`}
           >
             <ChevronsLeftRight className="h-3 w-3" />
             <span>适应宽度</span>
