@@ -202,6 +202,13 @@ jobs:
           1. 下载并运行 \`${EXE_NAME}\`（默认单用户免管理员安装，支持简体中文向导）。
           2. 由于开源版本暂未购买商业代码签名证书，首次运行安装程序或软件时若触发 Windows Defender SmartScreen 蓝屏保护提示，请点击 **「更多信息」** → **「仍要运行」** 即可正常安装启动。
           3. 桌面版数据独立保存于系统应用数据目录（零云端托管），首次进入后点击右上角 **「设置」** 填入 API Key 即可开始精读。
+
+          ---
+
+          ### 从旧版本升级（直接覆盖安装，数据不丢失）
+          **无需先卸载或删除旧版**，已导入的论文、精读进度、API Key 与导出设置均保存在独立的应用数据目录（macOS：\`~/Library/Application Support/com.critiread.app/data/\`；Windows：\`%APPDATA%\\com.critiread.app\\data\\\`），覆盖升级不会丢失数据：
+          - **macOS**：按 \`Cmd + Q\` 完全退出旧版 → 挂载新版 \`${DMG_NAME}\`，将 \`CritiRead.app\` 拖入 \`/Applications\` 选择 **「替换」** → 若首次打开提示未公证，执行一次 \`xattr -cr /Applications/CritiRead.app\`。
+          - **Windows**：退出旧版后，直接双击运行新版 \`${EXE_NAME}\` 即可自动覆盖升级。
           EOF
 
           if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then

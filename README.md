@@ -52,6 +52,13 @@
   - **Windows SmartScreen 首次放行说明**：由于开源版本暂未购买商业代码签名证书，首次运行安装程序或启动软件时若出现 Windows Defender SmartScreen 保护提示，点击 **「更多信息」→「仍要运行」** 即可。
 - 每个版本首次启动会自动初始化本地引擎缓存（仅首次约需数秒，此后日常启动 < 1 秒）；进入工作台后点击右上角 **「设置」** 填入任意一家大模型 API Key 即可开始精读。
 
+#### 版本更新与覆盖安装（无需先卸载，数据自动保留）
+
+软件检测到新版本时会在顶部提示更新并引导下载。升级时**直接覆盖安装即可，无需先删除旧版**；已导入的文献库、精读进度、API Key 与导出设置均保存在系统应用数据目录（macOS：`~/Library/Application Support/com.critiread.app/data/`；Windows：`%APPDATA%\com.critiread.app\data\`），覆盖安装不会丢失任何数据：
+
+- **macOS**：按 `Cmd + Q` 完全退出旧版 → 打开新版 `.dmg` 并将 `CritiRead.app` 拖入 `/Applications` 选择 **「替换」** → 若首次打开提示未公证，再执行一次 `xattr -cr /Applications/CritiRead.app` 即可。
+- **Windows**：退出旧版后，直接双击运行新版 `*-setup.exe` 安装向导即可自动覆盖升级。
+
 ### 方式二：本地源码一键启动（Web 模式 `./start.sh`）
 
 - **环境要求**：Python `3.11+`（推荐 `3.12`）、Node.js `20+`
